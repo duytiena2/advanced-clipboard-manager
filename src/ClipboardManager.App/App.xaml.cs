@@ -7,6 +7,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using ClipboardManager.App.Platform;
 using ClipboardManager.App.UI;
@@ -34,9 +36,12 @@ public partial class App : Application
     private DateTimeOffset? _pendingSecretExpiry;
 
     private EventWaitHandle? _showWindowEvent;
+    private RegisteredWaitHandle? _showWindowWaitHandle;
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Software rendering avoids WPF Direct3D9 surface-loss white-screen stalls on boot/Modern Standby wake.
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
         base.OnStartup(e);
 
         const string ShowEventName = @"Local\AdvancedClipboardManager.ShowWindowEvent";
@@ -56,7 +61,7 @@ public partial class App : Application
         try
         {
             _showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
-            ThreadPool.RegisterWaitForSingleObject(_showWindowEvent, (_, _) =>
+            _showWindowWaitHandle = ThreadPool.RegisterWaitForSingleObject(_showWindowEvent, (_, _) =>
             {
                 Dispatcher.BeginInvoke(() => _palette?.ShowPalette());
             }, null, -1, false);
@@ -174,7 +179,8 @@ public partial class App : Application
         }
         else if (!StartupRegistration.LaunchedAtStartup(e.Args))
         {
-            _palette.ShowPalette();
+            // Show after the WPF dispatcher loop starts rather than mid-OnStartup.
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => _palette?.ShowPalette()));
         }
 
         // First-launch welcome notification informing the user about the hotkey and tray icon
@@ -182,7 +188,7 @@ public partial class App : Application
         {
             settings.WelcomeShown = true;
             try { settings.Save(_settingsPath); } catch { }
-            Task.Delay(1200).ContinueWith(_ => Dispatcher.Invoke(() =>
+            Task.Delay(1200).ContinueWith(_ => Dispatcher.BeginInvoke(new Action(() =>
             {
                 _tray?.ShowBalloon(
                     LocalizationService.Get("Welcome_Title"),
@@ -190,7 +196,7 @@ public partial class App : Application
                     warning: false,
                     onClick: () => _palette?.ShowPalette()
                 );
-            }));
+            })));
         }
 
         if (!_svc.FullTextSearchEnabled) Log(new InvalidOperationException("FTS5 not available in the loaded SQLite library; using LIKE search."));
@@ -200,13 +206,16 @@ public partial class App : Application
         _cleanupTimer.Start();
         RunCleanup();
 
-        // Images copied before OCR was available (or while it was off) get their text now.
-        StartOcr(_svc.ImagesWithoutOcr(200));
+        // Images copied before OCR was available (or while it was off) get their text in the background.
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            if (_svc is not null) StartOcr(_svc.ImagesWithoutOcr(200));
+        }));
 
         // Background update check for non-packaged builds (MSIX is updated by Microsoft Store)
         if (!PackageInfo.IsPackaged)
         {
-            Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_ => Dispatcher.Invoke(() => RunUpdateCheck(silent: true)));
+            Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_ => Dispatcher.BeginInvoke(new Action(() => RunUpdateCheck(silent: true))));
         }
     }
 
@@ -243,8 +252,8 @@ public partial class App : Application
             _settingsWindow.Activate();
             return;
         }
-        _ocr ??= new WindowsOcrEngine();
-        _settingsWindow = new SettingsWindow(_svc, _settingsPath, _ocr.Language);
+        var ocr = GetOrCreateOcrEngine();
+        _settingsWindow = new SettingsWindow(_svc, _settingsPath, ocr.Language);
         _settingsWindow.Saved += OnSettingsSaved;
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();
@@ -281,6 +290,22 @@ public partial class App : Application
         StartOcr(_svc.ImagesWithoutOcr(200)); // in case OCR was just turned on
     }
 
+    private WindowsOcrEngine GetOrCreateOcrEngine()
+    {
+        lock (_ocrGate)
+        {
+            return _ocr ??= new WindowsOcrEngine();
+        }
+    }
+
+    private WindowsBarcodeScanner GetOrCreateBarcodeScanner()
+    {
+        lock (_ocrGate)
+        {
+            return _barcodeScanner ??= new WindowsBarcodeScanner();
+        }
+    }
+
     /// <summary>Recognizes text and scans barcodes/QR codes in images in the background (one batch at a time) so they become searchable.</summary>
     internal void StartOcr(System.Collections.Generic.IReadOnlyList<ClipboardItem> images)
     {
@@ -288,14 +313,15 @@ public partial class App : Application
         var svc = _svc;
         lock (_ocrGate) // called from capture threads and the UI thread
         {
-            _ocr ??= new WindowsOcrEngine();
-            _barcodeScanner ??= new WindowsBarcodeScanner();
-            if (!_ocr.IsAvailable && !_barcodeScanner.IsAvailable) return;
-            var engine = _ocr;
-            var scanner = _barcodeScanner;
             _ocrQueue = _ocrQueue.ContinueWith(async _ =>
             {
-                try { await svc.RunOcrAsync(engine, images, scanner); }
+                try
+                {
+                    var engine = GetOrCreateOcrEngine();
+                    var scanner = GetOrCreateBarcodeScanner();
+                    if (!engine.IsAvailable && !scanner.IsAvailable) return;
+                    await svc.RunOcrAsync(engine, images, scanner);
+                }
                 catch (Exception ex) { Log(ex); }
             }, TaskScheduler.Default).Unwrap();
         }
@@ -481,6 +507,7 @@ public partial class App : Application
         _svc?.Dispose();
         try { _mutex?.ReleaseMutex(); } catch (ApplicationException) { }
         _mutex?.Dispose();
+        _showWindowWaitHandle?.Unregister(null);
         _showWindowEvent?.Dispose();
         base.OnExit(e);
     }

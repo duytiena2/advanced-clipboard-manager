@@ -73,25 +73,47 @@ internal static class NativeMethods
     [DllImport("kernel32.dll")]
     public static extern uint GetCurrentThreadId();
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsHungAppWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam,
+        uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+    private const uint SMTO_BLOCK = 0x0001;
+    private const uint SMTO_ABORTIFHUNG = 0x0002;
+
     public static void ForceForeground(IntPtr hWnd)
     {
         if (hWnd == IntPtr.Zero) return;
+
+        BringWindowToTop(hWnd);
+        ShowWindow(hWnd, 5); // SW_SHOW
+        if (SetForegroundWindow(hWnd)) return;
+
         IntPtr foreHwnd = GetForegroundWindow();
+        if (foreHwnd == IntPtr.Zero || IsHungAppWindow(foreHwnd)) return;
+
+        // Probe the current foreground window with a short timeout before attaching input queues;
+        // AttachThreadInput blocks our UI thread if the foreground thread is stalled during boot/wake.
+        if (SendMessageTimeout(foreHwnd, 0, IntPtr.Zero, IntPtr.Zero, SMTO_BLOCK | SMTO_ABORTIFHUNG, 100, out _) == IntPtr.Zero)
+            return;
+
         uint foreThread = GetWindowThreadProcessId(foreHwnd, out _);
         uint appThread = GetCurrentThreadId();
-        if (foreThread != 0 && foreThread != appThread)
+        if (foreThread == 0 || foreThread == appThread) return;
+
+        if (!AttachThreadInput(appThread, foreThread, true)) return;
+        try
         {
-            AttachThreadInput(appThread, foreThread, true);
             BringWindowToTop(hWnd);
             ShowWindow(hWnd, 5); // SW_SHOW
             SetForegroundWindow(hWnd);
-            AttachThreadInput(appThread, foreThread, false);
         }
-        else
+        finally
         {
-            BringWindowToTop(hWnd);
-            ShowWindow(hWnd, 5);
-            SetForegroundWindow(hWnd);
+            AttachThreadInput(appThread, foreThread, false);
         }
     }
 

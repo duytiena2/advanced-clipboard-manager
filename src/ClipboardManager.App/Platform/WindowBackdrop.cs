@@ -60,10 +60,14 @@ internal static class WindowBackdrop
         var source = HwndSource.FromHwnd(hwnd);
         if (source?.CompositionTarget != null)
         {
-            source.CompositionTarget.BackgroundColor = Colors.Transparent;
+            source.CompositionTarget.BackgroundColor = enableAcrylic ? Colors.Transparent : Colors.White;
         }
 
-        var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
+        // Only extend the DWM glass frame over the entire client area when Acrylic is actually enabled.
+        // Keeping margins at 0 with an opaque background avoids D3D/DWM transparent-surface white-screen stalls on boot/wake.
+        var margins = enableAcrylic
+            ? new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 }
+            : new MARGINS { cxLeftWidth = 0, cxRightWidth = 0, cyTopHeight = 0, cyBottomHeight = 0 };
         DwmExtendFrameIntoClientArea(hwnd, ref margins);
 
         int corner = DWMWCP_ROUND;

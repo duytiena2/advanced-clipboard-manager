@@ -238,8 +238,9 @@ public partial class QuickPasteWindow : Window
         {
             CaptionHeight = 0,
             ResizeBorderThickness = new Thickness(6),
-            GlassFrameThickness = new Thickness(-1),
+            GlassFrameThickness = new Thickness(0),
             CornerRadius = new CornerRadius(0),
+            UseAeroCaptionButtons = false,
         });
 
         _saveSizeDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
@@ -418,10 +419,6 @@ public partial class QuickPasteWindow : Window
         base.OnSourceInitialized(e);
         var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
         var source = System.Windows.Interop.HwndSource.FromHwnd(hwnd);
-        if (source?.CompositionTarget != null)
-        {
-            source.CompositionTarget.BackgroundColor = System.Windows.Media.Colors.Transparent;
-        }
         source?.AddHook(WndProc);
         WindowBackdrop.Apply(this, false);
     }
@@ -523,6 +520,8 @@ public partial class QuickPasteWindow : Window
         Activate();
         var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
         NativeMethods.ForceForeground(hwnd);
+        UpdateLayout();
+        InvalidateVisual();
         SearchBox.Focus();
         Keyboard.Focus(SearchBox);
     }
