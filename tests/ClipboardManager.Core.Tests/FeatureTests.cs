@@ -230,11 +230,20 @@ public sealed class FeatureTests : IDisposable
     }
 
     [Test]
+    public void Encryption_is_enabled_by_default()
+    {
+        var settings = new AppSettings();
+        Assert.True(settings.EncryptDatabase);
+        var svc = NewService(settings, protector: new FakeProtector());
+        Assert.True(svc.IsEncrypted);
+    }
+
+    [Test]
     public void Encryption_can_be_turned_on_and_off_in_place()
     {
         var folder = Path.Combine(_dir, "toggle");
         var protector = new FakeProtector();
-        var settings = new AppSettings();
+        var settings = new AppSettings { EncryptDatabase = false };
         var svc = NewService(settings, folder: folder, protector: protector);
         var (_, plain) = svc.Capture(CapturedContent.FromText("quokka notes"));
         var (_, img) = svc.Capture(CapturedContent.FromImage(new byte[] { 1, 2, 3, 4 }, 1, 1));
@@ -539,7 +548,7 @@ public sealed class FeatureTests : IDisposable
     [Test]
     public void Ocr_survives_encryption_toggle()
     {
-        var svc = NewService(protector: new FakeProtector());
+        var svc = NewService(new AppSettings { EncryptDatabase = false }, protector: new FakeProtector());
         var (_, img) = svc.Capture(CapturedContent.FromImage(new byte[] { 7, 7 }, 1, 1));
         svc.AttachOcrText(img!, "wombat invoice");
         svc.SetEncryption(true);

@@ -155,8 +155,15 @@ public sealed class ServiceTests : IDisposable
         Assert.Equal(_clock.Now + TimeSpan.FromDays(1), text.ExpiresAt);
         var code = Copy("SELECT * FROM t");
         Assert.Equal(_clock.Now + TimeSpan.FromDays(7), code.ExpiresAt);
+        var url = Copy("https://example.org/docs/quickstart");
+        Assert.Equal(_clock.Now + TimeSpan.FromDays(3), url.ExpiresAt);
+        var email = Copy("hello@example.com");
+        Assert.Equal(_clock.Now + TimeSpan.FromDays(3), email.ExpiresAt);
+        var phone = Copy("+84 90 123 4567");
+        Assert.Equal(_clock.Now + TimeSpan.FromDays(3), phone.ExpiresAt);
         var secret = Copy("sk_live_51HxAbCdEfGhIjKlMnOpQrStUv");
         Assert.Equal(_clock.Now + TimeSpan.FromMinutes(5), secret.ExpiresAt);
+        _settings.NeverStorePasswords = false;
         var pw = Copy("password=hunter2");
         Assert.Equal(_clock.Now + TimeSpan.FromMinutes(1), pw.ExpiresAt);
     }
@@ -213,6 +220,14 @@ public sealed class ServiceTests : IDisposable
     public void Private_keys_are_never_stored_by_default()
     {
         var (outcome, _) = _svc.Capture(CapturedContent.FromText("-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----"));
+        Assert.Equal(CaptureOutcome.SkippedByPrivacyRule, outcome);
+        Assert.Equal(0, _svc.Count());
+    }
+
+    [Test]
+    public void Passwords_are_never_stored_by_default()
+    {
+        var (outcome, _) = _svc.Capture(CapturedContent.FromText("password=hunter2"));
         Assert.Equal(CaptureOutcome.SkippedByPrivacyRule, outcome);
         Assert.Equal(0, _svc.Count());
     }

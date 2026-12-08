@@ -72,7 +72,7 @@ public partial class SettingsWindow : Window
         RetText.Text = (ret.TryGetValue(nameof(ContentKind.Text), out int t) ? t : 1440).ToString();
         RetCode.Text = (ret.TryGetValue(nameof(ContentKind.Code), out int c) ? c : 10080).ToString();
         RetImage.Text = (ret.TryGetValue(nameof(ContentKind.Image), out int img) ? img : 60).ToString();
-        RetUrl.Text = (ret.TryGetValue(nameof(ContentKind.Url), out int u) ? u : 10080).ToString();
+        RetUrl.Text = (ret.TryGetValue(nameof(ContentKind.Url), out int u) ? u : 4320).ToString();
         RetSensitive.Text = (ret.TryGetValue(nameof(ContentKind.Sensitive), out int sec) ? sec : 5).ToString();
 
         // Advanced

@@ -59,11 +59,11 @@ public sealed class AppSettings
 
     // Privacy
     public bool DetectSensitive { get; set; } = true;
-    public bool NeverStorePasswords { get; set; } = false;
+    public bool NeverStorePasswords { get; set; } = true;
     public bool NeverStorePrivateKeys { get; set; } = true;
     public bool BlurSensitive { get; set; } = true;
-    /// <summary>Encrypt the history with the Windows account (DPAPI): database fields and images; the search index stays in memory.</summary>
-    public bool EncryptDatabase { get; set; }
+    /// <summary>Encrypt the history with the OS account protector (DPAPI on Windows, AES-GCM key on macOS): database fields and images; the search index stays in memory.</summary>
+    public bool EncryptDatabase { get; set; } = true;
     /// <summary>Recognize text in copied images (Windows OCR, offline) so they can be searched and pasted as text.</summary>
     public bool OcrEnabled { get; set; } = true;
     public List<string> ExcludedApplications { get; set; } = new() { "1Password", "KeePass", "KeePassXC", "Bitwarden", "LastPass" };
@@ -77,9 +77,9 @@ public sealed class AppSettings
         ["password"] = 1,
         [nameof(ContentKind.Text)] = 60 * 24,          // 1 day
         [nameof(ContentKind.Code)] = 60 * 24 * 7,      // 7 days
-        [nameof(ContentKind.Url)] = 60 * 24 * 7,
-        [nameof(ContentKind.Email)] = 60 * 24 * 7,
-        [nameof(ContentKind.Phone)] = 60 * 24 * 7,
+        [nameof(ContentKind.Url)] = 60 * 24 * 3,       // 3 days
+        [nameof(ContentKind.Email)] = 60 * 24 * 3,
+        [nameof(ContentKind.Phone)] = 60 * 24 * 3,
         [nameof(ContentKind.Number)] = 60 * 24,
         [nameof(ContentKind.Image)] = 60,              // 1 hour
         [nameof(ContentKind.Files)] = 60 * 24,

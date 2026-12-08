@@ -130,11 +130,11 @@ Underneath, settings live in `settings.json` in the data folder (`%LOCALAPPDATA%
 {
   "QuickPasteHotkey": "Ctrl+Shift+V",
   "MaxItems": 5000,
-  "NeverStorePasswords": false,
+  "NeverStorePasswords": true,
   "NeverStorePrivateKeys": true,
   "ExcludedApplications": ["1Password", "KeePass", "KeePassXC", "Bitwarden", "LastPass"],
-  "RetentionMinutes": { "Sensitive": 5, "password": 1, "Text": 1440, "Code": 10080, "Url": 10080, "Image": 60 },
-  "EncryptDatabase": false,
+  "RetentionMinutes": { "Sensitive": 5, "password": 1, "Text": 1440, "Code": 10080, "Url": 4320, "Image": 60 },
+  "EncryptDatabase": true,
   "OcrEnabled": true,
   "SidebarEdge": "None"
 }
