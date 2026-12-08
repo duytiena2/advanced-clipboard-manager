@@ -14,6 +14,7 @@ using ClipboardManager.App.Platform;
 using ClipboardManager.App.UI;
 using ClipboardManager.Core.Models;
 using ClipboardManager.Core.Services;
+using Microsoft.Win32;
 using WpfClipboard = System.Windows.Clipboard;
 
 namespace ClipboardManager.App;
@@ -26,6 +27,8 @@ public partial class App : Application
     private ClipboardService? _svc;
     private WindowsClipboardMonitor? _monitor;
     private WindowsHotkeyService? _hotkeys;
+    private WindowsClipboardWriter? _writer;
+    private WindowsPasteSimulator? _paste;
     private TrayIcon? _tray;
     private QuickPasteWindow? _palette;
     private DispatcherTimer? _cleanupTimer;
@@ -63,7 +66,10 @@ public partial class App : Application
             _showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
             _showWindowWaitHandle = ThreadPool.RegisterWaitForSingleObject(_showWindowEvent, (_, _) =>
             {
-                Dispatcher.BeginInvoke(() => _palette?.ShowPalette());
+                Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+                {
+                    if (_svc is not null) GetOrCreatePalette().ShowPalette();
+                }));
             }, null, -1, false);
         }
         catch (Exception ex)
@@ -96,16 +102,15 @@ public partial class App : Application
             return;
         }
 
-        var writer = new WindowsClipboardWriter();
-        var paste = new WindowsPasteSimulator();
-        _palette = new QuickPasteWindow(_svc, writer, paste);
+        _writer = new WindowsClipboardWriter();
+        _paste = new WindowsPasteSimulator();
 
         _monitor = new WindowsClipboardMonitor();
         _monitor.ContentCaptured += (_, content) => Task.Run(() => OnCaptured(content));
         _monitor.Start();
 
         _tray = new TrayIcon(settings.QuickPasteHotkey, paused: !settings.CaptureEnabled, startWithWindows: SafeIsStartupEnabled());
-        _tray.OpenRequested += () => _palette.ShowPalette();
+        _tray.OpenRequested += () => Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => GetOrCreatePalette().ShowPalette()));
         _tray.PauseToggled += paused =>
         {
             _svc.Settings.CaptureEnabled = !paused;
@@ -138,27 +143,10 @@ public partial class App : Application
                 _tray.ShowBalloon("Start with Windows", "Could not change the setting: " + ex.Message, warning: true);
             }
         };
-        _pasteStack = new PasteStackController(_svc, writer);
+        _pasteStack = new PasteStackController(_svc, _writer);
         _pasteStack.StatusChanged += status => _tray.SetPasteStackStatus(status);
         _pasteStack.Notify += (message, warning) => _tray.ShowBalloon("Paste stack", message, warning);
-        _pasteStack.StateChanged += state => _palette.UpdatePasteStackState(state);
-        _palette.PasteStackRequested += items => _pasteStack.Start(items);
-        _palette.StopPasteStackRequested += () => _pasteStack.Stop("Paste stack stopped.");
-        _palette.OpenSettingsRequested += ShowSettings;
-        _palette.FirstHideRequested += () =>
-        {
-            if (_svc is not null && !_svc.Settings.CloseTipShown)
-            {
-                _svc.Settings.CloseTipShown = true;
-                try { _svc.Settings.Save(_settingsPath); } catch { }
-                _tray?.ShowBalloon(
-                    LocalizationService.Get("CloseTip_Title"),
-                    LocalizationService.Get("CloseTip_Message", _svc.Settings.QuickPasteHotkey),
-                    warning: false,
-                    onClick: () => _palette?.ShowPalette()
-                );
-            }
-        };
+        _pasteStack.StateChanged += state => _palette?.UpdatePasteStackState(state);
         _tray.StopPasteStackRequested += () => _pasteStack.Stop("Paste stack stopped.");
         // Raised on the UI thread for copies made in other apps (our own writes are skipped by the monitor).
         _monitor.ContentCaptured += (_, _) => _pasteStack.OnExternalClipboardChange();
@@ -170,7 +158,8 @@ public partial class App : Application
         _tray.ExitRequested += () => Shutdown();
 
         _hotkeys = new WindowsHotkeyService();
-        bool regOk = _hotkeys.Register(settings.QuickPasteHotkey, () => _palette.TogglePalette());
+        bool regOk = _hotkeys.Register(settings.QuickPasteHotkey,
+            () => Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => GetOrCreatePalette().TogglePalette())));
         if (!regOk)
         {
             _tray.ShowBalloon("Shortcut unavailable",
@@ -180,7 +169,7 @@ public partial class App : Application
         else if (!StartupRegistration.LaunchedAtStartup(e.Args))
         {
             // Show after the WPF dispatcher loop starts rather than mid-OnStartup.
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => _palette?.ShowPalette()));
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => GetOrCreatePalette().ShowPalette()));
         }
 
         // First-launch welcome notification informing the user about the hotkey and tray icon
@@ -194,10 +183,14 @@ public partial class App : Application
                     LocalizationService.Get("Welcome_Title"),
                     LocalizationService.Get("Welcome_Message", settings.QuickPasteHotkey),
                     warning: false,
-                    onClick: () => _palette?.ShowPalette()
+                    onClick: () => Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => GetOrCreatePalette().ShowPalette()))
                 );
             })));
         }
+
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
 
         if (!_svc.FullTextSearchEnabled) Log(new InvalidOperationException("FTS5 not available in the loaded SQLite library; using LIKE search."));
 
@@ -242,6 +235,94 @@ public partial class App : Application
         }
     }
 
+    private QuickPasteWindow GetOrCreatePalette()
+    {
+        if (_palette is not null)
+        {
+            if (!_palette.IsVisible && _palette.HasBeenShown && !_palette.HasRendered)
+            {
+                RecyclePalette();
+            }
+            else
+            {
+                return _palette;
+            }
+        }
+
+        var palette = new QuickPasteWindow(_svc!, _writer!, _paste!);
+        palette.PasteStackRequested += items => _pasteStack?.Start(items);
+        palette.StopPasteStackRequested += () => _pasteStack?.Stop("Paste stack stopped.");
+        palette.OpenSettingsRequested += ShowSettings;
+        palette.FirstHideRequested += () =>
+        {
+            if (_svc is not null && !_svc.Settings.CloseTipShown)
+            {
+                _svc.Settings.CloseTipShown = true;
+                try { _svc.Settings.Save(_settingsPath); } catch { }
+                _tray?.ShowBalloon(
+                    LocalizationService.Get("CloseTip_Title"),
+                    LocalizationService.Get("CloseTip_Message", _svc.Settings.QuickPasteHotkey),
+                    warning: false,
+                    onClick: () => Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => GetOrCreatePalette().ShowPalette()))
+                );
+            }
+        };
+        palette.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_palette, palette)) _palette = null;
+        };
+
+        if (_pasteStack is { IsActive: true })
+        {
+            palette.UpdatePasteStackState(_pasteStack.CurrentState);
+        }
+
+        _palette = palette;
+        return palette;
+    }
+
+    private void RecyclePalette()
+    {
+        if (_palette is null || _palette.IsVisible) return;
+        var old = _palette;
+        _palette = null;
+        old.CloseForRecycle();
+    }
+
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Resume)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(HandleEnvironmentReset));
+        }
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(HandleEnvironmentReset));
+    }
+
+    private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason == SessionSwitchReason.SessionUnlock)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(HandleEnvironmentReset));
+        }
+    }
+
+    private void HandleEnvironmentReset()
+    {
+        if (_palette is null) return;
+        if (!_palette.IsVisible)
+        {
+            RecyclePalette();
+        }
+        else
+        {
+            _palette.RefreshBackdropAndVisual();
+        }
+    }
+
     private SettingsWindow? _settingsWindow;
 
     private void ShowSettings()
@@ -263,17 +344,18 @@ public partial class App : Application
     /// <summary>Applies what can't just be read from the shared settings object: the global shortcut and tray state.</summary>
     private void OnSettingsSaved(string oldHotkey)
     {
-        if (_svc is null || _tray is null || _palette is null) return;
+        if (_svc is null || _tray is null) return;
         var s = _svc.Settings;
-        _palette.ApplyTransparency(s.EnableTransparency, s.TransparencyOpacity);
-        _palette.ApplyLocalization();
+        _palette?.ApplyTransparency(s.EnableTransparency, s.TransparencyOpacity);
+        _palette?.ApplyLocalization();
         _tray.ApplyLocalization();
         _tray.SetPaused(!s.CaptureEnabled);
         if (!string.Equals(oldHotkey, s.QuickPasteHotkey, StringComparison.OrdinalIgnoreCase))
         {
             _hotkeys?.Dispose();
             _hotkeys = new WindowsHotkeyService();
-            if (_hotkeys.Register(s.QuickPasteHotkey, () => _palette.TogglePalette()))
+            if (_hotkeys.Register(s.QuickPasteHotkey,
+                () => Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => GetOrCreatePalette().TogglePalette()))))
             {
                 _tray.SetHotkey(s.QuickPasteHotkey);
                 _tray.ShowBalloon("Shortcut changed", $"Press {s.QuickPasteHotkey} to open Quick Paste.");
@@ -281,7 +363,8 @@ public partial class App : Application
             else
             {
                 // Keep the old one working rather than leaving the user with no shortcut.
-                _hotkeys.Register(oldHotkey, () => _palette.TogglePalette());
+                _hotkeys.Register(oldHotkey,
+                    () => Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => GetOrCreatePalette().TogglePalette())));
                 s.QuickPasteHotkey = oldHotkey;
                 try { s.Save(_settingsPath); } catch (IOException) { }
                 _tray.ShowBalloon("Shortcut unavailable", $"Another app already uses that shortcut; {oldHotkey} still works.", warning: true);
@@ -498,12 +581,15 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
         _cleanupTimer?.Stop();
         _pasteStack?.Dispose();
         _hotkeys?.Dispose();
         _monitor?.Dispose();
         _tray?.Dispose();
-        _palette?.Close();
+        _palette?.CloseForRecycle();
         _svc?.Dispose();
         try { _mutex?.ReleaseMutex(); } catch (ApplicationException) { }
         _mutex?.Dispose();

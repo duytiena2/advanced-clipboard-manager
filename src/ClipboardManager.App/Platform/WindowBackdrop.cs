@@ -55,7 +55,8 @@ internal static class WindowBackdrop
 
     public static void Apply(Window window, bool enableAcrylic)
     {
-        var hwnd = new WindowInteropHelper(window).EnsureHandle();
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero) return;
 
         var source = HwndSource.FromHwnd(hwnd);
         if (source?.CompositionTarget != null)
@@ -63,18 +64,14 @@ internal static class WindowBackdrop
             source.CompositionTarget.BackgroundColor = enableAcrylic ? Colors.Transparent : Colors.White;
         }
 
-        // Only extend the DWM glass frame over the entire client area when Acrylic is actually enabled.
-        // Keeping margins at 0 with an opaque background avoids D3D/DWM transparent-surface white-screen stalls on boot/wake.
-        var margins = enableAcrylic
-            ? new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 }
-            : new MARGINS { cxLeftWidth = 0, cxRightWidth = 0, cyTopHeight = 0, cyBottomHeight = 0 };
-        DwmExtendFrameIntoClientArea(hwnd, ref margins);
-
         int corner = DWMWCP_ROUND;
         DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
 
         if (enableAcrylic)
         {
+            var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
+            DwmExtendFrameIntoClientArea(hwnd, ref margins);
+
             int backdrop = DWMSBT_TRANSIENTWINDOW;
             int hr = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
             if (hr != 0)
@@ -84,9 +81,11 @@ internal static class WindowBackdrop
         }
         else
         {
+            var margins = new MARGINS { cxLeftWidth = 0, cxRightWidth = 0, cyTopHeight = 0, cyBottomHeight = 0 };
+            DwmExtendFrameIntoClientArea(hwnd, ref margins);
+
             int backdrop = DWMSBT_NONE;
             DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
-            ApplyWin10Accent(hwnd, ACCENT_DISABLED);
         }
     }
 

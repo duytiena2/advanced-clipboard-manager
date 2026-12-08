@@ -521,10 +521,14 @@ public sealed class ClipboardRepository : IDisposable
 
     /// <summary>Deletes every item whose expiry has passed. Pinned items are never touched.</summary>
     public List<string> DeleteExpired(DateTimeOffset now) =>
-        DeleteWhere("is_pinned = 0 AND expires_at IS NOT NULL AND expires_at <= ?", now);
+        DeleteExpired(now, out _);
+
+    /// <summary>Deletes every item whose expiry has passed and reports how many rows were removed.</summary>
+    public List<string> DeleteExpired(DateTimeOffset now, out int deletedCount) =>
+        DeleteWhere("is_pinned = 0 AND expires_at IS NOT NULL AND expires_at <= ?", out deletedCount, now);
 
     /// <summary>Deletes all unpinned history items (snippets are kept).</summary>
-    public List<string> ClearUnpinned() => DeleteWhere("is_pinned = 0 AND content_type <> 'Snippet'");
+    public List<string> ClearUnpinned() => DeleteWhere("is_pinned = 0 AND content_type <> 'Snippet'", out _);
 
     /// <summary>Keeps at most <paramref name="maxItems"/> unpinned history items, deleting the oldest. Snippets don't count.</summary>
     public List<string> EnforceMaxItems(int maxItems)
@@ -532,6 +536,7 @@ public sealed class ClipboardRepository : IDisposable
         if (maxItems <= 0) return new();
         return DeleteWhere(
             "is_pinned = 0 AND content_type <> 'Snippet' AND id NOT IN (SELECT id FROM clipboard_items WHERE is_pinned = 0 AND content_type <> 'Snippet' ORDER BY last_copied_at DESC LIMIT ?)",
+            out _,
             maxItems);
     }
 
@@ -594,12 +599,14 @@ public sealed class ClipboardRepository : IDisposable
     public bool ExistsWithHash(string hash, string workspace, long exceptId) =>
         _db.Scalar("SELECT COUNT(*) FROM clipboard_items WHERE content_hash = ? AND workspace = ? AND id <> ?;", r => r.GetInt64(0), hash, workspace, exceptId) > 0;
 
-    private List<string> DeleteWhere(string condition, params object?[] args)
+    private List<string> DeleteWhere(string condition, out int deletedCount, params object?[] args)
     {
-        return _db.InTransaction(() =>
+        int count = 0;
+        var paths = _db.InTransaction(() =>
         {
             var victims = _db.Query($"SELECT id, binary_path FROM clipboard_items WHERE {condition};",
                 r => (Id: r.GetInt64(0), Path: r.GetStringOrNull(1)), args);
+            count = victims.Count;
             foreach (var v in victims)
             {
                 _db.Execute("DELETE FROM clipboard_items WHERE id = ?;", v.Id);
@@ -607,6 +614,8 @@ public sealed class ClipboardRepository : IDisposable
             }
             return victims.Where(v => v.Path is not null).Select(v => v.Path!).ToList();
         });
+        deletedCount = count;
+        return paths;
     }
 
     public int Count() => (int)_db.Scalar("SELECT COUNT(*) FROM clipboard_items;", r => r.GetInt64(0));

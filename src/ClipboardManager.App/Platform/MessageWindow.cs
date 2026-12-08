@@ -1,39 +1,38 @@
 using System;
-using System.Windows.Interop;
 using ClipboardManager.App.Native;
+using WinForms = System.Windows.Forms;
 
 namespace ClipboardManager.App.Platform;
 
-/// <summary>Invisible message-only window used to receive WM_CLIPBOARDUPDATE and WM_HOTKEY.</summary>
-internal sealed class MessageWindow : IDisposable
+/// <summary>Invisible message-only window used to receive WM_CLIPBOARDUPDATE and WM_HOTKEY without initializing WPF rendering.</summary>
+internal sealed class MessageWindow : WinForms.NativeWindow, IDisposable
 {
-    private readonly HwndSource _source;
-
     public event Func<int, IntPtr, IntPtr, bool>? Message;
 
     public MessageWindow(string name)
     {
-        var p = new HwndSourceParameters(name)
+        CreateHandle(new WinForms.CreateParams
         {
-            Width = 0,
-            Height = 0,
-            WindowStyle = 0,
-        };
-        _source = new HwndSource(p);
-        _source.AddHook(WndProc);
+            Caption = name,
+            Parent = NativeMethods.HWND_MESSAGE,
+        });
     }
 
-    public IntPtr Handle => _source.Handle;
-
-    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    protected override void WndProc(ref WinForms.Message m)
     {
-        if (Message is not null && Message(msg, wParam, lParam)) handled = true;
-        return IntPtr.Zero;
+        if (Message is not null && Message(m.Msg, m.WParam, m.LParam))
+        {
+            m.Result = IntPtr.Zero;
+            return;
+        }
+        base.WndProc(ref m);
     }
 
     public void Dispose()
     {
-        _source.RemoveHook(WndProc);
-        _source.Dispose();
+        if (Handle != IntPtr.Zero)
+        {
+            DestroyHandle();
+        }
     }
 }

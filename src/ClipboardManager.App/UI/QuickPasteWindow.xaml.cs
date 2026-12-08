@@ -62,9 +62,17 @@ public partial class QuickPasteWindow : Window
         : (_svc.Settings.QuickPasteHeight ?? PaletteHeight);
 
     private bool _hiding;
+    private bool _allowClose;
+    private bool _hasBeenShown;
+    private bool _hasRendered;
+    private bool _suppressPreviewUpdate;
     private long _markSequence;
+    private readonly EventHandler _historyChangedHandler;
     private readonly HashSet<long> _onDemandScanned = new();
     private readonly HashSet<long> _scanningItems = new();
+
+    internal bool HasBeenShown => _hasBeenShown;
+    internal bool HasRendered => _hasRendered;
 
     internal QuickPasteWindow(ClipboardService svc, IClipboardWriter writer, WindowsPasteSimulator paste)
     {
@@ -152,7 +160,10 @@ public partial class QuickPasteWindow : Window
             }
         };
 
-        ItemsList.SelectionChanged += (_, _) => UpdatePreview();
+        ItemsList.SelectionChanged += (_, _) =>
+        {
+            if (!_suppressPreviewUpdate) UpdatePreview();
+        };
         ItemsList.MouseDoubleClick += (_, _) => PasteSelected();
         ItemsList.PreviewMouseRightButtonUp += (_, e) =>
         {
@@ -289,8 +300,7 @@ public partial class QuickPasteWindow : Window
         if (HelpSearchBox is not null) HelpSearchBox.TextChanged += (_, _) => FilterHelpShortcuts(HelpSearchBox.Text);
         if (DismissOnboardingButton is not null) DismissOnboardingButton.Click += DismissOnboarding_Click;
         UpdateSearchChipsState();
-        ItemsList.SelectionChanged += (_, _) => UpdateContextualToolbar();
-        Loaded += (_, _) => ApplyTransparency();
+        ApplyTransparency();
 
         _resizingFromCode = true;
         try
@@ -308,15 +318,23 @@ public partial class QuickPasteWindow : Window
         ApplyLocalization();
         LocalizationService.LanguageChanged += ApplyLocalization;
 
-        Closed += (_, _) =>
-        {
-            LocalizationService.LanguageChanged -= ApplyLocalization;
-        };
-
-        _svc.HistoryChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
+        _historyChangedHandler = (_, _) => Dispatcher.BeginInvoke(new Action(() =>
         {
             if (IsVisible) Reload(keepSelection: true);
         }));
+        _svc.HistoryChanged += _historyChangedHandler;
+
+        ContentRendered += (_, _) => _hasRendered = true;
+
+        Closed += (_, _) =>
+        {
+            _tick.Stop();
+            _trackForeground.Stop();
+            _debounce.Stop();
+            _saveSizeDebounce.Stop();
+            LocalizationService.LanguageChanged -= ApplyLocalization;
+            _svc.HistoryChanged -= _historyChangedHandler;
+        };
     }
 
     public void ApplyLocalization()
@@ -457,6 +475,30 @@ public partial class QuickPasteWindow : Window
         return IntPtr.Zero;
     }
 
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (!_allowClose)
+        {
+            e.Cancel = true;
+            HidePalette();
+            return;
+        }
+        base.OnClosing(e);
+    }
+
+    internal void CloseForRecycle()
+    {
+        _allowClose = true;
+        Close();
+    }
+
+    internal void RefreshBackdropAndVisual()
+    {
+        if (!IsLoaded) return;
+        WindowBackdrop.Apply(this, false);
+        InvalidateVisual();
+    }
+
     public void TogglePalette()
     {
         if (IsVisible && IsActive) HidePalette();
@@ -474,7 +516,6 @@ public partial class QuickPasteWindow : Window
             Height = TargetHeight;
             ApplyLayout();
             PositionOnScreen();
-            if (!IsCompact) UpdatePreview();
         }
         finally
         {
@@ -514,16 +555,37 @@ public partial class QuickPasteWindow : Window
         UpdateOnboardingBanner();
         Reload(keepSelection: keepTarget);
         _hiding = false;
+        _hasBeenShown = true;
+        if (!Topmost) Topmost = true;
         Show();
-        Topmost = false;
-        Topmost = true;
         Activate();
         var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
         NativeMethods.ForceForeground(hwnd);
-        UpdateLayout();
-        InvalidateVisual();
         SearchBox.Focus();
         Keyboard.Focus(SearchBox);
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (IsVisible)
+            {
+                SearchBox.Focus();
+                Keyboard.Focus(SearchBox);
+            }
+        }));
+
+        if (!_hasRendered)
+        {
+            var renderWatchdog = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+            renderWatchdog.Tick += (_, _) =>
+            {
+                renderWatchdog.Stop();
+                if (IsVisible && !_hasRendered)
+                {
+                    RefreshBackdropAndVisual();
+                    UpdateLayout();
+                }
+            };
+            renderWatchdog.Start();
+        }
     }
 
     private void SetKeepOpen(bool on)
@@ -835,8 +897,16 @@ public partial class QuickPasteWindow : Window
         }
 
         var toSelect = selectedId is null ? null : _items.FirstOrDefault(i => i.Item.Id == selectedId);
-        ItemsList.SelectedItem = toSelect ?? _items.FirstOrDefault();
-        if (ItemsList.SelectedItem is not null) ItemsList.ScrollIntoView(ItemsList.SelectedItem);
+        _suppressPreviewUpdate = true;
+        try
+        {
+            ItemsList.SelectedItem = toSelect ?? _items.FirstOrDefault();
+            if (ItemsList.SelectedItem is not null) ItemsList.ScrollIntoView(ItemsList.SelectedItem);
+        }
+        finally
+        {
+            _suppressPreviewUpdate = false;
+        }
 
         CountText.Text = string.IsNullOrWhiteSpace(effectiveQuery) ? "" : $"{_items.Count} result{(_items.Count == 1 ? "" : "s")}";
         StatusText.Text = _svc.Settings.CaptureEnabled
@@ -1876,10 +1946,6 @@ public partial class QuickPasteWindow : Window
     internal void ApplyTransparency(bool? enableOverride = null, double? opacityOverride = null)
     {
         _svc.Settings.EnableTransparency = false;
-        if (IsLoaded)
-        {
-            WindowBackdrop.Apply(this, false);
-        }
         if (RootBorder is not null)
         {
             RootBorder.Background = System.Windows.Media.Brushes.White;

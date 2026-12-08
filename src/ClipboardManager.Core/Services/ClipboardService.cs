@@ -542,10 +542,9 @@ public sealed class ClipboardService : IDisposable
     /// <summary>Removes expired items and their files. Returns how many were removed.</summary>
     public int CleanupExpired()
     {
-        var paths = _repo.DeleteExpired(_clock.Now);
+        var paths = _repo.DeleteExpired(_clock.Now, out int deletedCount);
         paths.ForEach(DeleteBinary);
-        // Count includes items without binaries, so re-query is unnecessary; report what changed via event.
-        HistoryChanged?.Invoke(this, EventArgs.Empty);
+        if (deletedCount > 0) HistoryChanged?.Invoke(this, EventArgs.Empty);
         return paths.Count;
     }
 

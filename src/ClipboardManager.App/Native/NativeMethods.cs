@@ -86,18 +86,16 @@ internal static class NativeMethods
 
     public static void ForceForeground(IntPtr hWnd)
     {
-        if (hWnd == IntPtr.Zero) return;
+        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return;
 
-        BringWindowToTop(hWnd);
-        ShowWindow(hWnd, 5); // SW_SHOW
         if (SetForegroundWindow(hWnd)) return;
 
         IntPtr foreHwnd = GetForegroundWindow();
-        if (foreHwnd == IntPtr.Zero || IsHungAppWindow(foreHwnd)) return;
+        if (foreHwnd == IntPtr.Zero || foreHwnd == hWnd || IsHungAppWindow(foreHwnd)) return;
 
         // Probe the current foreground window with a short timeout before attaching input queues;
         // AttachThreadInput blocks our UI thread if the foreground thread is stalled during boot/wake.
-        if (SendMessageTimeout(foreHwnd, 0, IntPtr.Zero, IntPtr.Zero, SMTO_BLOCK | SMTO_ABORTIFHUNG, 100, out _) == IntPtr.Zero)
+        if (SendMessageTimeout(foreHwnd, 0, IntPtr.Zero, IntPtr.Zero, SMTO_BLOCK | SMTO_ABORTIFHUNG, 50, out _) == IntPtr.Zero)
             return;
 
         uint foreThread = GetWindowThreadProcessId(foreHwnd, out _);
