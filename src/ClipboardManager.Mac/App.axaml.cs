@@ -13,6 +13,7 @@ namespace ClipboardManager.Mac;
 public partial class App : Application
 {
     private MainWindow? _mainWindow;
+    private FileStream? _instanceLock;
 
     public override void Initialize()
     {
@@ -23,12 +24,25 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            _mainWindow = new MainWindow();
-            desktop.MainWindow = _mainWindow;
-
             var dataFolder = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 "Library", "Application Support", "ClipboardManager");
+            Directory.CreateDirectory(dataFolder);
+
+            // Prevent multiple competing instances from locking SQLite and conflicting over global hotkeys.
+            if (!TryAcquireSingleInstanceLock(dataFolder))
+            {
+                desktop.Shutdown();
+                return;
+            }
+
+            _mainWindow = new MainWindow();
+            desktop.MainWindow = _mainWindow;
+            desktop.Exit += (_, _) =>
+            {
+                _mainWindow?.ShutdownCleanup();
+                ReleaseSingleInstanceLock();
+            };
 
             var menu = new NativeMenu();
 
@@ -62,7 +76,7 @@ public partial class App : Application
                 var update = await MacUpdateChecker.CheckForUpdateAsync();
                 if (update is not null)
                 {
-                    MacUpdateChecker.OpenReleaseUrl(update.DownloadUrl ?? update.ReleaseUrl);
+                    MacUpdateChecker.OpenReleaseUrl(update.ReleaseUrl);
                 }
                 else
                 {
@@ -80,7 +94,10 @@ public partial class App : Application
                 {
                     if (OperatingSystem.IsMacOS())
                     {
-                        Process.Start("open", dataFolder);
+                        var psi = new ProcessStartInfo("open") { UseShellExecute = false };
+                        psi.ArgumentList.Add("--");
+                        psi.ArgumentList.Add(dataFolder);
+                        Process.Start(psi);
                     }
                     else
                     {
@@ -132,5 +149,29 @@ public partial class App : Application
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private bool TryAcquireSingleInstanceLock(string dataFolder)
+    {
+        try
+        {
+            var lockPath = Path.Combine(dataFolder, ".instance.lock");
+            _instanceLock = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private void ReleaseSingleInstanceLock()
+    {
+        try { _instanceLock?.Dispose(); } catch { }
+        _instanceLock = null;
     }
 }

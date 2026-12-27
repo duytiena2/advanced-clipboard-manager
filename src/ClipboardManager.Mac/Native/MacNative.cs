@@ -9,6 +9,8 @@ internal static class MacNative
     private const string CGLib = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
     private const string CFLib = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
     private const string CarbonLib = "/System/Library/Frameworks/Carbon.framework/Carbon";
+    private const string SecurityLib = "/System/Library/Frameworks/Security.framework/Security";
+    private const string AppServicesLib = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
     private const string SystemLib = "/usr/lib/libSystem.B.dylib";
 
     [DllImport(SystemLib, CharSet = CharSet.Ansi)]
@@ -33,8 +35,11 @@ internal static class MacNative
     public static extern IntPtr objc_msgSend(IntPtr receiver, IntPtr selector, IntPtr arg1, IntPtr arg2, IntPtr arg3);
 
     [DllImport(ObjCLib, EntryPoint = "objc_msgSend")]
+    public static extern void objc_msgSend_void(IntPtr receiver, IntPtr selector);
+
+    [DllImport(ObjCLib, EntryPoint = "objc_msgSend")]
     [return: MarshalAs(UnmanagedType.I1)]
-    public static extern bool objc_msgSend_bool_ptr_outptr(IntPtr receiver, IntPtr selector, IntPtr arg1, out IntPtr arg2);
+    public static extern bool objc_msgSend_bool_ptr_refptr(IntPtr receiver, IntPtr selector, IntPtr arg1, ref IntPtr arg2);
 
     [DllImport(ObjCLib, EntryPoint = "objc_msgSend")]
     public static extern long objc_msgSend_long(IntPtr receiver, IntPtr selector);
@@ -87,11 +92,48 @@ internal static class MacNative
         EventTypeSpec[] inList, IntPtr inUserData, out IntPtr outHandlerRef);
 
     [DllImport(CarbonLib)]
+    public static extern int RemoveEventHandler(IntPtr inHandlerRef);
+
+    [DllImport(CarbonLib)]
     public static extern int RegisterEventHotKey(uint inHotKeyCode, uint inHotKeyModifiers, EventHotKeyID inHotKeyID,
         IntPtr inTarget, uint inOptions, out IntPtr outRef);
 
     [DllImport(CarbonLib)]
     public static extern int UnregisterEventHotKey(IntPtr inHotKeyRef);
+
+    // Accessibility check for CGEventPost
+    [DllImport(AppServicesLib)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool AXIsProcessTrusted();
+
+    // macOS Keychain Services (Login Keychain) for storing the DB encryption master key securely
+    public const int ErrSecSuccess = 0;
+    public const int ErrSecItemNotFound = -25300;
+
+    [DllImport(SecurityLib)]
+    public static extern int SecKeychainFindGenericPassword(
+        IntPtr keychainOrArray,
+        uint serviceNameLength,
+        byte[] serviceName,
+        uint accountNameLength,
+        byte[] accountName,
+        out uint passwordLength,
+        out IntPtr passwordData,
+        out IntPtr itemRef);
+
+    [DllImport(SecurityLib)]
+    public static extern int SecKeychainAddGenericPassword(
+        IntPtr keychain,
+        uint serviceNameLength,
+        byte[] serviceName,
+        uint accountNameLength,
+        byte[] accountName,
+        uint passwordLength,
+        byte[] passwordData,
+        out IntPtr itemRef);
+
+    [DllImport(SecurityLib)]
+    public static extern int SecKeychainItemFreeContent(IntPtr attrList, IntPtr data);
 
     // Helpers
     public static IntPtr GetClass(string name) => OperatingSystem.IsMacOS() ? objc_getClass(name) : IntPtr.Zero;

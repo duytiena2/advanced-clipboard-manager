@@ -47,17 +47,17 @@ public partial class QuickPasteWindow : Window
     private bool KeepOpen => KeepOpenButton.IsChecked == true;
     private bool IsPinnedFloating => KeepOpenButton.IsChecked == true;
     private const double FullLayoutBreakpoint = 540;
-    private bool IsCompact => (ActualWidth > 0 ? ActualWidth : (!double.IsNaN(Width) && Width > 0 ? Width : TargetWidth)) < FullLayoutBreakpoint;
+    private bool IsCompact => _svc.Settings.WidgetMode || (ActualWidth > 0 ? ActualWidth : (!double.IsNaN(Width) && Width > 0 ? Width : TargetWidth)) < FullLayoutBreakpoint;
     private const double PaletteWidth = 760, PaletteHeight = 520;
     private const double PinnedWidth = 360, PinnedHeight = 440;
     private const double MinPinnedWidth = 280, MinPinnedHeight = 220;
     private const double MinPaletteWidth = 540, MinPaletteHeight = 360;
 
-    private double TargetWidth => IsPinnedFloating
+    private double TargetWidth => (IsPinnedFloating || _svc.Settings.WidgetMode)
         ? (_svc.Settings.QuickPastePinnedWidth ?? PinnedWidth)
         : (_svc.Settings.QuickPasteWidth ?? PaletteWidth);
 
-    private double TargetHeight => IsPinnedFloating
+    private double TargetHeight => (IsPinnedFloating || _svc.Settings.WidgetMode)
         ? (_svc.Settings.QuickPastePinnedHeight ?? PinnedHeight)
         : (_svc.Settings.QuickPasteHeight ?? PaletteHeight);
 
@@ -70,6 +70,9 @@ public partial class QuickPasteWindow : Window
     private readonly EventHandler _historyChangedHandler;
     private readonly HashSet<long> _onDemandScanned = new();
     private readonly HashSet<long> _scanningItems = new();
+
+    /// <summary>Raised when a sensitive item is written back to the OS clipboard so App can auto-wipe it on expiry.</summary>
+    internal event Action<string, DateTimeOffset?>? SensitivePasted;
 
     internal bool HasBeenShown => _hasBeenShown;
     internal bool HasRendered => _hasRendered;
@@ -213,14 +216,20 @@ public partial class QuickPasteWindow : Window
         OpenQrUrlButton.Click += (_, _) =>
         {
             var url = QrTextBox.Text?.Trim();
-            if (!string.IsNullOrEmpty(url) && (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+            if (!string.IsNullOrEmpty(url) &&
+                Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+                (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) || uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
             {
                 try
                 {
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
                     if (!KeepOpen) HidePalette();
                 }
                 catch { }
+            }
+            else
+            {
+                StatusText.Text = "Blocked: only http/https links can be opened";
             }
         };
         CopyOcrButton.Click += (_, _) =>
@@ -624,7 +633,11 @@ public partial class QuickPasteWindow : Window
         if (_hiding || !IsVisible) return;
         _hiding = true;
         if (SearchSuggestionsPopup is not null) SearchSuggestionsPopup.IsOpen = false;
-        foreach (var vm in _items) vm.IsMarked = false;
+        foreach (var vm in _items)
+        {
+            vm.IsMarked = false;
+            vm.Revealed = false;
+        }
         Hide();
         _hiding = false;
         FirstHideRequested?.Invoke();
@@ -682,10 +695,10 @@ public partial class QuickPasteWindow : Window
 
     private static readonly (double ratio, string label, string description)[] SplitPresets =
     [
-        (0.40, "40% / 60%", "Tìm kiếm nhanh • Preview nhỏ"),
-        (0.50, "50% / 50%", "Cân bằng 1:1"),
-        (0.30, "30% / 70%", "Mở rộng Preview"),
-        (0.25, "25% / 75%", "Xem screenshot & code • Preview lớn"),
+        (0.40, "40% / 60%", "Quick search • Compact preview"),
+        (0.50, "50% / 50%", "Balanced 1:1"),
+        (0.30, "30% / 70%", "Wide preview"),
+        (0.25, "25% / 75%", "Screenshots & code • Large preview"),
     ];
 
     private void SetPaneRatio(double listRatio)
@@ -718,7 +731,7 @@ public partial class QuickPasteWindow : Window
         }
         int nextIdx = (idx + 1) % SplitPresets.Length;
         SetPaneRatio(SplitPresets[nextIdx].ratio);
-        StatusText.Text = $"Tỷ lệ: {SplitPresets[nextIdx].label} ({SplitPresets[nextIdx].description})";
+        StatusText.Text = $"Split: {SplitPresets[nextIdx].label} ({SplitPresets[nextIdx].description})";
     }
 
     private void ShowSplitContextMenu(UIElement target)
@@ -737,18 +750,18 @@ public partial class QuickPasteWindow : Window
             item.Click += (_, _) =>
             {
                 SetPaneRatio(r);
-                StatusText.Text = $"Tỷ lệ: {label} ({desc})";
+                StatusText.Text = $"Split: {label} ({desc})";
             };
             menu.Items.Add(item);
         }
 
         menu.Items.Add(new Separator());
 
-        var resetItem = new MenuItem { Header = "Mặc định (40% / 60%)" };
+        var resetItem = new MenuItem { Header = "Default (40% / 60%)" };
         resetItem.Click += (_, _) =>
         {
             SetPaneRatio(0.40);
-            StatusText.Text = "Tỷ lệ: Mặc định (40% / 60%)";
+            StatusText.Text = "Split: Default (40% / 60%)";
         };
         menu.Items.Add(resetItem);
 
@@ -762,7 +775,7 @@ public partial class QuickPasteWindow : Window
         if (total > 50)
         {
             double ratio = ListColumn.ActualWidth / total;
-            StatusText.Text = $"Tỷ lệ: {ratio:P0} / {1.0 - ratio:P0}";
+            StatusText.Text = $"Split: {ratio:P0} / {1.0 - ratio:P0}";
         }
     }
 
@@ -779,7 +792,7 @@ public partial class QuickPasteWindow : Window
             PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
             _saveSizeDebounce.Stop();
             _saveSizeDebounce.Start();
-            StatusText.Text = $"Tỷ lệ: {ratio:P0} / {1.0 - ratio:P0}";
+            StatusText.Text = $"Split: {ratio:P0} / {1.0 - ratio:P0}";
         }
     }
 
@@ -884,7 +897,17 @@ public partial class QuickPasteWindow : Window
 
         string effectiveQuery = SearchFilterChip.Combine(_activeChips, SearchBox.Text);
         UpdateFilterBarActiveChips();
-        var results = _svc.Search(effectiveQuery, MaxResults);
+        List<ClipboardItem> results;
+        try
+        {
+            results = _svc.Search(effectiveQuery, MaxResults);
+        }
+        catch (Exception ex)
+        {
+            App.Log(ex);
+            results = new List<ClipboardItem>();
+            StatusText.Text = "Search error — check query syntax";
+        }
         _items.Clear();
         foreach (var item in results)
         {
@@ -989,16 +1012,16 @@ public partial class QuickPasteWindow : Window
         CodeContainer.Visibility = Visibility.Collapsed;
         TextContainer.Visibility = Visibility.Collapsed;
 
-        // 1. Sensitive content
+        // 1. Sensitive content (respect BlurSensitive setting; also protects sensitive screenshots detected via OCR)
         if (vm.IsSensitive)
         {
             SetPreviewBadge("🔒 SENSITIVE", "#FEF2F2", "#DC2626");
 
-            if (!vm.Revealed)
+            if (_svc.Settings.BlurSensitive && !vm.Revealed)
             {
                 SensitiveHiddenContainer.Visibility = Visibility.Visible;
-                SensitiveSubtypeText.Text = $"{vm.SecretTypeName} detected";
-                SensitiveMaskedText.Text = vm.MaskedSecret;
+                SensitiveSubtypeText.Text = vm.IsImage ? "Sensitive image detected" : $"{vm.SecretTypeName} detected";
+                SensitiveMaskedText.Text = vm.IsImage ? "•••••••• (Image hidden)" : vm.MaskedSecret;
                 SensitiveExpiryText.Text = vm.MetaExpires;
                 PreviewStatsText.Text = "Hidden · Press Ctrl+R to reveal";
 
@@ -1007,11 +1030,20 @@ public partial class QuickPasteWindow : Window
             }
             else
             {
-                PreviewStatsText.Text = $"{vm.SecretTypeName} · Revealed";
-                ToggleRevealButton.Visibility = Visibility.Visible;
+                PreviewStatsText.Text = vm.IsImage ? $"{vm.ImageResolutionText} · Revealed" : $"{vm.SecretTypeName} · Revealed";
+                ToggleRevealButton.Visibility = _svc.Settings.BlurSensitive ? Visibility.Visible : Visibility.Collapsed;
                 ToggleRevealButton.Content = "Hide (Ctrl+R)";
 
-                if (vm.IsCode)
+                if (vm.IsImage)
+                {
+                    ImageContainer.Visibility = Visibility.Visible;
+                    ImageDimensionsText.Text = vm.ImageResolutionText;
+                    PreviewImage.Source = vm.Image;
+                    HeaderOcrBadge.Visibility = Visibility.Collapsed;
+                    QrCodePanel.Visibility = Visibility.Collapsed;
+                    OcrTextPanel.Visibility = Visibility.Collapsed;
+                }
+                else if (vm.IsCode)
                 {
                     CodeContainer.Visibility = Visibility.Visible;
                     SensitiveRevealedBanner.Visibility = Visibility.Visible;
@@ -1234,9 +1266,16 @@ public partial class QuickPasteWindow : Window
         {
             var raw = vm.Item.TextContent.Trim();
             if (raw.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) raw = "https://" + raw;
+            // Only open http/https URLs via ShellExecute to block dangerous schemes (file://, ms-msdt:, etc.).
+            if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri) ||
+                !(uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) || uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)))
+            {
+                StatusText.Text = "Blocked: only http/https links can be opened";
+                return;
+            }
             try
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(raw) { UseShellExecute = true });
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
             }
             catch { }
         }
@@ -1440,7 +1479,8 @@ public partial class QuickPasteWindow : Window
                 }
                 else
                 {
-                    PasteSelected(plainText: mods == (ModifierKeys.Control | ModifierKeys.Shift));
+                    bool plain = mods is ModifierKeys.Shift or (ModifierKeys.Control | ModifierKeys.Shift);
+                    PasteSelected(plainText: plain);
                 }
                 e.Handled = true;
                 break;
@@ -1595,15 +1635,22 @@ public partial class QuickPasteWindow : Window
     {
         try
         {
-            var marked = target is null ? _items.Where(i => i.IsMarked).ToList() : new();
+            var marked = target is null ? _items.Where(i => i.IsMarked).OrderBy(i => i.MarkOrder).ToList() : new();
             if (marked.Count > 1)
             {
                 var merged = MergeService.Merge(marked.Select(m => m.Item), MergeSeparator.NewLine);
+                var textToWrite = transform is null ? merged : transform.Apply(merged);
+                bool anySensitive = marked.Any(m => m.Item.IsSensitive);
                 _writer.Write(new ClipboardPayload
                 {
-                    Text = transform is null ? merged : transform.Apply(merged),
-                    IsSensitive = marked.Any(m => m.Item.IsSensitive),
+                    Text = textToWrite,
+                    IsSensitive = anySensitive,
                 });
+                if (anySensitive && !string.IsNullOrEmpty(textToWrite))
+                {
+                    var earliestExpiry = marked.Where(m => m.Item.IsSensitive && m.Item.ExpiresAt.HasValue).Select(m => m.Item.ExpiresAt).Min();
+                    SensitivePasted?.Invoke(_svc.HashText(textToWrite), earliestExpiry);
+                }
                 foreach (var m in marked) _svc.MarkUsed(m.Item);
                 return true;
             }
@@ -1618,6 +1665,10 @@ public partial class QuickPasteWindow : Window
                 return false;
             }
             _writer.Write(payload);
+            if (payload.IsSensitive && !string.IsNullOrEmpty(payload.Text))
+            {
+                SensitivePasted?.Invoke(_svc.HashText(payload.Text), vm.Item.ExpiresAt);
+            }
             _svc.MarkUsed(vm.Item);
             return true;
         }
@@ -1665,6 +1716,10 @@ public partial class QuickPasteWindow : Window
         if (!string.IsNullOrWhiteSpace(effectiveQuery)) _svc.AddRecentSearch(effectiveQuery);
         if (KeepOpen) ClearMarks(); else HidePalette();
         await _paste.PasteRemotePairAsync(_writer, creds.Id, creds.Password);
+        if (!string.IsNullOrEmpty(creds.Password))
+        {
+            SensitivePasted?.Invoke(_svc.HashText(creds.Password), DateTimeOffset.UtcNow.AddMinutes(1));
+        }
     }
 
     private void CopySelected()
@@ -1684,6 +1739,7 @@ public partial class QuickPasteWindow : Window
         try
         {
             _writer.Write(new ClipboardPayload { Text = text, IsSensitive = sensitive });
+            if (sensitive) SensitivePasted?.Invoke(_svc.HashText(text), (ItemsList.SelectedItem as ItemViewModel)?.Item.ExpiresAt);
             StatusText.Text = "Copied selection to clipboard";
             if (!KeepOpen) HidePalette();
         }
@@ -1702,6 +1758,7 @@ public partial class QuickPasteWindow : Window
         try
         {
             _writer.Write(new ClipboardPayload { Text = text, IsSensitive = sensitive });
+            if (sensitive) SensitivePasted?.Invoke(_svc.HashText(text), (ItemsList.SelectedItem as ItemViewModel)?.Item.ExpiresAt);
             if (KeepOpen) ClearMarks(); else HidePalette();
             if (_paste.HasTarget) _paste.PasteIntoPreviousWindow();
         }
@@ -1713,13 +1770,15 @@ public partial class QuickPasteWindow : Window
 
     private void CopyAllPreviewText()
     {
+        if (ItemsList.SelectedItem is not ItemViewModel vm) return;
         var text = GetCurrentPreviewFullText();
         if (string.IsNullOrEmpty(text)) return;
 
-        bool sensitive = (ItemsList.SelectedItem as ItemViewModel)?.Item.IsSensitive ?? false;
+        bool sensitive = vm.Item.IsSensitive;
         try
         {
             _writer.Write(new ClipboardPayload { Text = text, IsSensitive = sensitive });
+            if (sensitive) SensitivePasted?.Invoke(_svc.HashText(text), vm.Item.ExpiresAt);
             StatusText.Text = "Copied text to clipboard";
             if (!KeepOpen) HidePalette();
         }
@@ -1731,22 +1790,23 @@ public partial class QuickPasteWindow : Window
 
     private const string KeyHelp =
         "Enter               paste (merged if several are marked)\n" +
-        "Ctrl+Shift+Enter    paste as plain text (an image: its text)\n" +
+        "Shift+Enter / Ctrl+Shift+Enter  paste as plain text (an image: its text)\n" +
         "Ctrl+1 … 9          paste item 1 … 9 (Ctrl+Shift = plain)\n" +
         "Ctrl+K / right-click  transform: case, trim, JSON, SQL, Base64, URL\n" +
         "Ctrl+C              copy without pasting (or copies selection in preview)\n" +
         "Ctrl+Space          mark item (in order)\n" +
         "Ctrl+S              paste stack: each Ctrl+V pastes the next marked item\n" +
         "Ctrl+P              pin / unpin item\n" +
+        "F2                  rename item\n" +
         "Ctrl+N / Ctrl+E     save as snippet / edit snippet\n" +
         "Ctrl+T              pin window / keep open (compact size)\n" +
-        "Ctrl+L              tỷ lệ chia: 25/75, 30/70, 40/60, 50/50\n" +
+        "Ctrl+L              cycle split ratio: 25/75, 30/70, 40/60, 50/50\n" +
         "Ctrl+,              open settings\n" +
         "Ctrl+M              toggle compact widget mode\n" +
         "Ctrl+R              reveal a secret\n" +
         "Del                 delete item\n" +
         "Esc                 close\n\n" +
-        "Search filters: type:sql  type:snippet  type:image  pinned:true  after:2026-09-01";
+        "Search filters: type:sql  type:snippet  type:image  pinned:true  sensitive:false  after:2026-09-01";
 
     private void ShowHelpOverlay()
     {
@@ -1977,16 +2037,23 @@ public partial class QuickPasteWindow : Window
         }
     }
 
-    /// <summary>Snippet variables: {clipboard} is what is on the Windows clipboard right now (falls back to the newest history text).</summary>
+    /// <summary>Snippet variables: {clipboard} is non-sensitive text on the Windows clipboard (never opted-out or secret).</summary>
     private TemplateContext SnippetContext() => new()
     {
         Clipboard = () =>
         {
             try
             {
-                if (System.Windows.Clipboard.ContainsText()) return System.Windows.Clipboard.GetText();
+                var data = System.Windows.Clipboard.GetDataObject();
+                if (data is not null && !WindowsClipboardMonitor.IsOptedOut(data) && System.Windows.Clipboard.ContainsText())
+                {
+                    var text = System.Windows.Clipboard.GetText();
+                    if (!string.IsNullOrEmpty(text) && SensitiveDataDetector.Detect(text) is null)
+                        return text;
+                }
             }
             catch (COMException) { /* clipboard busy */ }
+            catch (ExternalException) { }
             return _svc.LatestHistoryText();
         },
     };
@@ -2402,7 +2469,9 @@ public partial class QuickPasteWindow : Window
             var copyPassItem = new MenuItem { Header = $"Copy Password ({creds.Password})" };
             copyPassItem.Click += (_, _) =>
             {
-                _writer.Write(new ClipboardPayload { Text = creds.Password });
+                _writer.Write(new ClipboardPayload { Text = creds.Password, IsSensitive = true });
+                if (!string.IsNullOrEmpty(creds.Password))
+                    SensitivePasted?.Invoke(_svc.HashText(creds.Password), DateTimeOffset.UtcNow.AddMinutes(1));
                 StatusText.Text = $"Copied {creds.Provider} Password";
             };
             menu.Items.Add(copyPassItem);

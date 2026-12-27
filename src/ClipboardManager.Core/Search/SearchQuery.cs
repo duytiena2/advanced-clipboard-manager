@@ -26,7 +26,7 @@ public sealed class SearchQuery
         var q = new SearchQuery();
         if (string.IsNullOrWhiteSpace(input)) return q;
 
-        foreach (var token in Tokenize(input))
+        foreach (var token in Tokenize(input.Replace("\0", "")))
         {
             int colon = token.IndexOf(':');
             if (colon > 0 && colon < token.Length - 1 && !token.StartsWith('"'))

@@ -1,5 +1,6 @@
 using System;
-using System.Threading;
+using System.Threading.Tasks;
+using ClipboardManager.Core.Models;
 using ClipboardManager.Core.Platform;
 using ClipboardManager.Mac.Native;
 
@@ -33,75 +34,107 @@ internal sealed class MacPasteSimulator : IPasteSimulator
     {
         if (!OperatingSystem.IsMacOS()) return;
 
-        // Slight delay to ensure target app has focus after palette hides
-        Thread.Sleep(80);
+        // Accessibility permission is required by macOS to post synthetic CGEvent keystrokes.
+        if (!MacNative.AXIsProcessTrusted())
+        {
+            Console.WriteLine("[MacPasteSimulator] Accessibility permission not granted; item copied to clipboard.");
+            return;
+        }
 
-        try
+        // Run delay off the UI thread so hiding the palette doesn't stall before Cmd+V is posted.
+        _ = Task.Run(async () =>
         {
-            SendCmdV();
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[MacPasteSimulator] {ex.Message}");
-        }
+            await Task.Delay(80).ConfigureAwait(false);
+            try
+            {
+                SendCmdV();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[MacPasteSimulator] {ex.Message}");
+            }
+        });
     }
 
     public void PasteRemotePair(IClipboardWriter writer, string id, string password, bool sendReturn = false)
     {
         if (!OperatingSystem.IsMacOS()) return;
-        Thread.Sleep(80);
 
-        try
+        if (!MacNative.AXIsProcessTrusted())
         {
-            // 1. Paste ID
-            writer.WriteText(id);
-            SendCmdV();
-            Thread.Sleep(100);
+            Console.WriteLine("[MacPasteSimulator] Accessibility permission not granted; skipping remote auto-fill.");
+            return;
+        }
 
-            // 2. Press Tab (kVK_Tab = 0x30)
-            SendKey(0x30);
-            Thread.Sleep(100);
-
-            // 3. Paste Password
-            writer.WriteText(password);
-            SendCmdV();
-
-            if (sendReturn)
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(80).ConfigureAwait(false);
+            try
             {
-                Thread.Sleep(100);
-                SendKey(0x24); // kVK_Return = 0x24
+                // 1. Paste ID
+                writer.Write(new ClipboardPayload { Text = id, IsSensitive = false });
+                SendCmdV();
+                await Task.Delay(100).ConfigureAwait(false);
+
+                // 2. Press Tab (kVK_Tab = 0x30)
+                SendKey(0x30);
+                await Task.Delay(100).ConfigureAwait(false);
+
+                // 3. Paste Password (marked sensitive so concealed/transient pasteboard markers are set)
+                writer.Write(new ClipboardPayload { Text = password, IsSensitive = true });
+                SendCmdV();
+
+                if (sendReturn)
+                {
+                    await Task.Delay(100).ConfigureAwait(false);
+                    SendKey(0x24); // kVK_Return = 0x24
+                }
             }
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[MacPasteSimulator] {ex.Message}");
-        }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[MacPasteSimulator] {ex.Message}");
+            }
+        });
     }
 
     private static void SendCmdV()
     {
         var keyDown = MacNative.CGEventCreateKeyboardEvent(IntPtr.Zero, MacNative.kVK_ANSI_V, true);
         var keyUp = MacNative.CGEventCreateKeyboardEvent(IntPtr.Zero, MacNative.kVK_ANSI_V, false);
+        try
+        {
+            if (keyDown != IntPtr.Zero && keyUp != IntPtr.Zero)
+            {
+                MacNative.CGEventSetFlags(keyDown, MacNative.kCGEventFlagMaskCommand);
+                MacNative.CGEventSetFlags(keyUp, MacNative.kCGEventFlagMaskCommand);
 
-        MacNative.CGEventSetFlags(keyDown, MacNative.kCGEventFlagMaskCommand);
-        MacNative.CGEventSetFlags(keyUp, MacNative.kCGEventFlagMaskCommand);
-
-        MacNative.CGEventPost(MacNative.kCGHIDEventTap, keyDown);
-        MacNative.CGEventPost(MacNative.kCGHIDEventTap, keyUp);
-
-        MacNative.CFRelease(keyDown);
-        MacNative.CFRelease(keyUp);
+                MacNative.CGEventPost(MacNative.kCGHIDEventTap, keyDown);
+                MacNative.CGEventPost(MacNative.kCGHIDEventTap, keyUp);
+            }
+        }
+        finally
+        {
+            if (keyDown != IntPtr.Zero) MacNative.CFRelease(keyDown);
+            if (keyUp != IntPtr.Zero) MacNative.CFRelease(keyUp);
+        }
     }
 
     private static void SendKey(ushort vk)
     {
         var keyDown = MacNative.CGEventCreateKeyboardEvent(IntPtr.Zero, vk, true);
         var keyUp = MacNative.CGEventCreateKeyboardEvent(IntPtr.Zero, vk, false);
-
-        MacNative.CGEventPost(MacNative.kCGHIDEventTap, keyDown);
-        MacNative.CGEventPost(MacNative.kCGHIDEventTap, keyUp);
-
-        MacNative.CFRelease(keyDown);
-        MacNative.CFRelease(keyUp);
+        try
+        {
+            if (keyDown != IntPtr.Zero && keyUp != IntPtr.Zero)
+            {
+                MacNative.CGEventPost(MacNative.kCGHIDEventTap, keyDown);
+                MacNative.CGEventPost(MacNative.kCGHIDEventTap, keyUp);
+            }
+        }
+        finally
+        {
+            if (keyDown != IntPtr.Zero) MacNative.CFRelease(keyDown);
+            if (keyUp != IntPtr.Zero) MacNative.CFRelease(keyUp);
+        }
     }
 }

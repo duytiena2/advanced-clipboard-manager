@@ -241,19 +241,23 @@ public sealed class ItemViewModel : INotifyPropertyChanged
         }
     }
 
+    private static bool HostMatches(string host, string domain) =>
+        host.Equals(domain, StringComparison.OrdinalIgnoreCase) ||
+        host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
+
     public string UrlTitle
     {
         get
         {
             var host = UrlDomain.ToLowerInvariant();
-            if (host.EndsWith("github.com")) return "GitHub";
-            if (host.Contains("youtube.com") || host.EndsWith("youtu.be")) return "YouTube";
-            if (host.Contains("figma.com")) return "Figma";
-            if (host.Contains("gitlab.com")) return "GitLab";
-            if (host.Contains("stackoverflow.com")) return "Stack Overflow";
-            if (host.Contains("google.com")) return "Google";
-            if (host.Contains("microsoft.com")) return "Microsoft";
-            if (host.Contains("twitter.com") || host.Contains("x.com")) return "X / Twitter";
+            if (HostMatches(host, "github.com")) return "GitHub";
+            if (HostMatches(host, "youtube.com") || HostMatches(host, "youtu.be")) return "YouTube";
+            if (HostMatches(host, "figma.com")) return "Figma";
+            if (HostMatches(host, "gitlab.com")) return "GitLab";
+            if (HostMatches(host, "stackoverflow.com")) return "Stack Overflow";
+            if (HostMatches(host, "google.com")) return "Google";
+            if (HostMatches(host, "microsoft.com")) return "Microsoft";
+            if (HostMatches(host, "twitter.com") || HostMatches(host, "x.com")) return "X / Twitter";
             return host;
         }
     }
@@ -351,10 +355,12 @@ public sealed class ItemViewModel : INotifyPropertyChanged
     {
         get
         {
-            string snippet = !string.IsNullOrEmpty(Item.TextContent)
-                ? (Item.TextContent.Length > 250 ? Item.TextContent[..250].Trim() + "…" : Item.TextContent.Trim())
-                : Item.Title;
-            int charCount = Item.TextContent?.Length ?? 0;
+            string snippet = Item.IsSensitive
+                ? $"{Item.Title} (Sensitive — hidden)"
+                : !string.IsNullOrEmpty(Item.TextContent)
+                    ? (Item.TextContent.Length > 250 ? Item.TextContent[..250].Trim() + "…" : Item.TextContent.Trim())
+                    : Item.Title;
+            int charCount = Item.IsSensitive ? 0 : (Item.TextContent?.Length ?? 0);
             string sizeInfo = charCount > 0 ? $"{charCount} chars" : MetaSize;
             return $"{snippet}\n\n─────────────────────\n{ClassificationLabel} · {sizeInfo} · {MetaCopied}\n{ExpirationDisplay}";
         }

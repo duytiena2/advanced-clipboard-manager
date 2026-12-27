@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Security;
 
 namespace ClipboardManager.Mac.Platform;
 
@@ -29,7 +30,7 @@ internal static class MacStartupRegistration
             {
                 if (File.Exists(path))
                 {
-                    try { Process.Start("launchctl", $"unload \"{path}\"")?.WaitForExit(); } catch { }
+                    RunLaunchCtl("unload", path);
                     File.Delete(path);
                 }
                 return true;
@@ -44,6 +45,7 @@ internal static class MacStartupRegistration
                 exePath = "/Applications/Advanced Clipboard Manager.app/Contents/MacOS/ClipboardManager";
             }
 
+            string escapedExe = SecurityElement.Escape(exePath) ?? exePath;
             string plistContent = $"""
                 <?xml version="1.0" encoding="UTF-8"?>
                 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -53,7 +55,7 @@ internal static class MacStartupRegistration
                     <string>com.duytiena2.clipboardmanager</string>
                     <key>ProgramArguments</key>
                     <array>
-                        <string>{exePath}</string>
+                        <string>{escapedExe}</string>
                     </array>
                     <key>RunAtLoad</key>
                     <true/>
@@ -64,7 +66,7 @@ internal static class MacStartupRegistration
                 """;
 
             File.WriteAllText(path, plistContent);
-            try { Process.Start("launchctl", $"load \"{path}\"")?.WaitForExit(); } catch { }
+            RunLaunchCtl("load", path);
             return true;
         }
         catch (Exception ex)
@@ -72,5 +74,18 @@ internal static class MacStartupRegistration
             Console.WriteLine($"[MacStartupRegistration] {ex.Message}");
             return false;
         }
+    }
+
+    private static void RunLaunchCtl(string subcommand, string plistPath)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("launchctl") { UseShellExecute = false };
+            psi.ArgumentList.Add(subcommand);
+            psi.ArgumentList.Add(plistPath);
+            using var p = Process.Start(psi);
+            p?.WaitForExit(3000);
+        }
+        catch { }
     }
 }

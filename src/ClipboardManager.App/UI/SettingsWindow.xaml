@@ -611,6 +611,15 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Card 3b: Automatic Update Check (Opt-in) -->
+                        <Border Background="#FFFFFF" BorderBrush="{StaticResource BorderLine}" BorderThickness="1" CornerRadius="10" Padding="18,16" Margin="0,0,0,14">
+                            <StackPanel>
+                                <CheckBox x:Name="AutoUpdateBox" Content="Automatically check for updates on startup (GitHub Releases)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                <TextBlock x:Name="AutoUpdateHint" Style="{StaticResource Hint}" Margin="26,0,0,0"
+                                           Text="Off by default so the app stays completely offline. When enabled, contacts api.github.com on startup; installers require SHA-256 verification." />
+                            </StackPanel>
+                        </Border>
+
                         <!-- Card 4: Appearance & Transparency (Disabled: always solid white background) -->
                         <Border Background="#FFFFFF" BorderBrush="{StaticResource BorderLine}" BorderThickness="1" CornerRadius="10" Padding="18,16" Margin="0,0,0,14" Visibility="Collapsed">
                             <StackPanel>
@@ -721,14 +730,24 @@
 
                     <!-- Table Card -->
                     <Border CornerRadius="8" BorderBrush="{StaticResource BorderLine}" BorderThickness="1" ClipToBounds="True">
-                        <DataGrid x:Name="RetentionGrid" CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False" BorderThickness="0">
+                        <DataGrid x:Name="RetentionGrid" CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False" BorderThickness="0" RowHeight="38">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Kind" Binding="{Binding Label}" IsReadOnly="True" Width="*" />
-                                <DataGridTextColumn Header="Minutes" Binding="{Binding Minutes, UpdateSourceTrigger=PropertyChanged}" Width="120" />
+                                <DataGridTemplateColumn Header="Minutes" Width="120">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <TextBox Text="{Binding Minutes, UpdateSourceTrigger=PropertyChanged}"
+                                                     MinHeight="26" Height="26" Width="85"
+                                                     Padding="6,2" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                     VerticalContentAlignment="Center" FontSize="12.5" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
                                 <DataGridTextColumn Header="" Binding="{Binding Human}" IsReadOnly="True" Width="140">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Foreground" Value="{StaticResource Muted}" />
+                                            <Setter Property="VerticalAlignment" Value="Center" />
                                         </Style>
                                     </DataGridTextColumn.ElementStyle>
                                 </DataGridTextColumn>

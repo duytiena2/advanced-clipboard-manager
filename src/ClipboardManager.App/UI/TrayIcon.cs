@@ -27,6 +27,7 @@ internal sealed class TrayIcon : IDisposable
     private readonly IntPtr _hIcon;
     private bool _settingStartup;
     private Action? _balloonAction;
+    private Action? _updateAction;
 
     public event Action? OpenRequested;
     public event Action<bool>? PauseToggled;
@@ -66,7 +67,7 @@ internal sealed class TrayIcon : IDisposable
         _settingsJsonItem = new WinForms.ToolStripMenuItem("Edit settings.json (advanced)");
         _settingsJsonItem.Click += (_, _) => OpenSettingsRequested?.Invoke();
         _checkUpdateItem = new WinForms.ToolStripMenuItem("Check for updates…");
-        _checkUpdateItem.Click += (_, _) => CheckForUpdatesRequested?.Invoke();
+        _checkUpdateItem.Click += CheckUpdateClick;
         _exitItem = new WinForms.ToolStripMenuItem("Exit");
         _exitItem.Click += (_, _) => ExitRequested?.Invoke();
 
@@ -136,13 +137,17 @@ internal sealed class TrayIcon : IDisposable
 
     public void SetUpdateAvailable(string tagName, Action onClick)
     {
+        _updateAction = onClick;
+        _checkUpdateItem.Tag = "has_update";
         _checkUpdateItem.Text = $"⭐ Update available ({tagName})…";
         _checkUpdateItem.Font = new Font(WinForms.Control.DefaultFont, FontStyle.Bold);
-        _checkUpdateItem.Click -= CheckUpdateClick;
-        _checkUpdateItem.Click += (_, _) => onClick();
     }
 
-    private void CheckUpdateClick(object? sender, EventArgs e) => CheckForUpdatesRequested?.Invoke();
+    private void CheckUpdateClick(object? sender, EventArgs e)
+    {
+        if (_updateAction is not null) _updateAction();
+        else CheckForUpdatesRequested?.Invoke();
+    }
 
     /// <summary>Shows a running paste stack in the tooltip and enables "Stop paste stack"; null hides both.</summary>
     public void SetPasteStackStatus(string? status)

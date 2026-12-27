@@ -17,18 +17,17 @@ A local-first, keyboard-first clipboard manager for Windows 10/11 and macOS. It 
 | Auto-classification | Local rules, with a confidence score, detect SQL, JSON, XML, YAML, shell, code, logs, URLs (GitHub…), email, phone, numbers, IPs and markdown. |
 | Content-aware preview | Changes dynamically based on content: syntax highlighting for SQL, JSON, XML, YAML and code; image viewer with resolution (`PNG · 1103 × 593`) and OCR text inspector; rich URL card with browser launch and URL breakdown; and clear security status for sensitive content with **Ctrl+R** reveal. |
 | Search | SQLite FTS5 with prefix matching, Vietnamese without diacritics (`chao` finds `chào`, `don` finds `đơn`), and filters: `type:sql`, `type:snippet`, `type:image`, `pinned:true`, `after:2026-09-01`, `before:…`, `sensitive:true`. |
-| Formatting | Copies keep their HTML/RTF formatting, so **Enter** pastes them formatted. **Ctrl+Shift+Enter** pastes plain text instead (for an image: the text found in it). |
+| Formatting | Copies keep their HTML/RTF formatting, so **Enter** pastes them formatted. **Shift+Enter** (or **Ctrl+Shift+Enter**) pastes plain text instead (for an image: the text found in it). |
 | Paste by number | The first nine rows are numbered: **Ctrl+1…9** pastes one directly (**Ctrl+Shift+1…9** as plain text). |
 | Text transforms | **Ctrl+K** (or right-click) pastes the item converted: UPPER/lower/Title/Sentence case, trim whitespace, join lines, remove blank lines, format/minify JSON, format SQL, Base64 and URL encode/decode. |
 | Paste stack | Mark items with **Ctrl+Space** in the order you need them, press **Ctrl+S**, then each **Ctrl+V** in any app pastes the next one — handy for filling forms. It stops when used up, when you copy something else, or from the tray. |
 | Snippets & templates | Reusable text that never expires: **Ctrl+N** saves the selection as a snippet, **Ctrl+E** edits one, or manage them in Settings. Variables: `{date}`, `{time}`, `{datetime}`, `{date:dd/MM/yyyy}`, `{clipboard}`, `{uuid}`. |
-| OCR | Copied images go through offline OCR (Windows' built-in OCR on Windows 10/11, and Apple's native Vision framework on macOS), so screenshots are found by the text in them and can be pasted as plain text (Shift+Enter). Entirely offline, privacy-first, and supports multiple languages. |
-| Sidebar | **Ctrl+D** docks Quick Paste to the right or left screen edge as an app bar (Windows, space is reserved like the taskbar). It stays open and pastes into the app you used last. |
-| Encryption | Optional: the history is encrypted with your Windows account (DPAPI), with no password needed. Text, formatting, OCR text and images are encrypted on disk, the search index lives in memory only, and duplicate detection uses a keyed hash. |
+| OCR & QR/Barcode | Copied images go through offline OCR and barcode/QR scanning (Windows' built-in OCR + ZXing.Net on Windows 10/11, and Apple's native Vision framework on macOS), so screenshots are found by the text/QR in them and can be pasted as plain text (**Shift+Enter**). Entirely offline, privacy-first, and supports multiple languages. |
+| Encryption | Enabled by default: encrypted on disk with your Windows account (DPAPI) on Windows, or AES-256-GCM with a macOS Login Keychain key on macOS. Text, formatting, OCR text and images are encrypted on disk, the search index lives in memory only, duplicate detection uses a keyed hash, and SQLite `secure_delete` wipes expired secrets. |
 | Pin | **Ctrl+P**. Pinned items never expire and always appear first. |
-| Auto-expiration | Retention per type: secrets 5 min, passwords 1 min, text 1 day, code/URL 7 days, images 1 hour. Configurable. |
-| Sensitive content | API keys, tokens, JWTs, AWS keys, private keys, connection strings and passwords are detected, masked in the list, and kept out of the search index. They are hidden in preview until **Ctrl+R**, and wiped from the Windows clipboard when they expire. Private keys are never stored. |
-| Privacy | Everything stays local in `%LOCALAPPDATA%\ClipboardManager` (Windows) or `~/Library/Application Support/ClipboardManager` (macOS). It respects the "don't record me" flags set by password managers, and ships with an exclusion list (1Password, KeePass, Bitwarden…). There is no network access at all. |
+| Auto-expiration | Retention per type: secrets 5 min, passwords 1 min (blocked by default), images 1 hour, text/numbers/files 1 day, URL/email/phone 3 days, code 7 days. Configurable. |
+| Sensitive content | API keys, tokens, JWTs, AWS keys, private keys, connection strings and passwords are detected, masked in the list, and kept out of the search index. They are hidden in preview until **Ctrl+R** (**⌘R** on macOS), and wiped from the OS clipboard when they expire. Private keys, passwords, and connection strings are never stored by default. |
+| Privacy | Everything stays local in `%LOCALAPPDATA%\ClipboardManager` (Windows) or `~/Library/Application Support/ClipboardManager` (macOS). It respects OS opt-out flags (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory`, `org.nspasteboard.ConcealedType` / `TransientType`) and ships with an exclusion list (1Password, KeePass, Bitwarden, Apple Passwords, Keychain Access…). Completely offline by default; GitHub Releases update checks are manual or opt-in in Settings, with SHA-256 verification. |
 | Multi-select & merge | **Ctrl+Space** marks items. **Enter** pastes them merged (one per line). |
 | Tray app | Pause capture, clear history (keeps pinned items and snippets), stop a paste stack, settings, check for updates, start with Windows, open data folder. |
 
@@ -38,21 +37,20 @@ A local-first, keyboard-first clipboard manager for Windows 10/11 and macOS. It 
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` | Navigate |
 | `Enter` | Paste (merged if several are marked) |
-| `Ctrl+Shift+Enter` | Paste as plain text |
+| `Shift+Enter` / `Ctrl+Shift+Enter` | Paste as plain text |
 | `Ctrl+1` … `Ctrl+9` | Paste item 1…9 (add `Shift` for plain text) |
 | `Ctrl+K` / right-click | Transform, then paste |
 | `Ctrl+C` | Copy to clipboard without pasting (or copy selection in preview) |
 | Click / drag in preview | Select partial text (`Ctrl+C` to copy, `Enter` to paste selection, right-click menu) |
 | `Ctrl+P` | Pin / unpin |
+| `F2` | Rename item (custom title/alias) |
 | `Ctrl+Space` | Mark for multi-select (marking order is kept) |
 | `Ctrl+S` | Start a paste stack with the marked items |
 | `Ctrl+N` / `Ctrl+E` | Save as snippet / edit the selected snippet |
 | `Ctrl+R` | Reveal sensitive content |
 | `Ctrl+T` | Pin window / keep open: compact palette that stays on screen and pastes into the app you used last |
-| `Ctrl+D` | Dock as a sidebar: right → left → off |
 | `Ctrl+L` | Cycle split ratio: 25/75, 30/70, 40/60, 50/50 |
 | `Ctrl+M` | Toggle compact widget / expanded window mode |
-| `Ctrl+Shift+T` | Toggle acrylic frosted glass transparency |
 | `Ctrl+,` | Open settings dialog |
 | `F1` | Show all keys / keyboard reference |
 | `Del` | Delete item (when the cursor is at the end of the search text) |
@@ -103,7 +101,7 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
-The app automatically checks for newer releases on startup and via the tray menu (**Check for updates…**), notifying users when an update is ready.
+You can check for newer releases manually via the tray menu (**Check for updates…**), or opt in to automatic startup update checks in Settings (**General**). Windows auto-updates verify the installer's SHA-256 checksum against `SHA256SUMS.txt` published alongside the release before running it.
 
 ## Tests
 

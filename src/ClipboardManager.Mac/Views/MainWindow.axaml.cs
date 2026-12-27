@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
@@ -20,6 +21,7 @@ namespace ClipboardManager.Mac.Views;
 public partial class MainWindow : Window
 {
     private readonly ClipboardService? _svc;
+    private readonly MacDataProtector? _protector;
     private readonly MacClipboardMonitor _monitor;
     private readonly MacClipboardWriter _writer;
     private readonly MacPasteSimulator _paste;
@@ -28,6 +30,9 @@ public partial class MainWindow : Window
     private readonly IBarcodeScanner _barcodeScanner;
     private readonly MacPasteStackController _pasteStack;
     private readonly object _ocrGate = new();
+    private readonly object _secretGate = new();
+    private readonly CancellationTokenSource _shutdownCts = new();
+    private readonly HashSet<long> _revealedIds = new();
     private Task _ocrQueue = Task.CompletedTask;
     private readonly DispatcherTimer _cleanupTimer;
     private readonly string _settingsPath;
@@ -53,8 +58,8 @@ public partial class MainWindow : Window
 
         LocalizationService.SetLanguage(settings.Language);
 
-        var protector = new MacDataProtector(dataFolder);
-        _svc = new ClipboardService(dataFolder, settings, protector: protector);
+        _protector = new MacDataProtector(dataFolder);
+        _svc = new ClipboardService(dataFolder, settings, protector: _protector);
 
         _writer = new MacClipboardWriter();
         _paste = new MacPasteSimulator();
@@ -65,19 +70,8 @@ public partial class MainWindow : Window
         _monitor = new MacClipboardMonitor();
         _monitor.ContentCaptured += (_, content) =>
         {
-            if (_svc is null) return;
-            var (outcome, item) = _svc.Capture(content);
-            if ((outcome == CaptureOutcome.Stored || (outcome == CaptureOutcome.Duplicate && string.IsNullOrEmpty(item?.OcrText)))
-                && item is { Kind: ContentKind.Image })
-            {
-                StartOcr(new[] { item });
-            }
-            if (item is { IsSensitive: true } && outcome is CaptureOutcome.Stored or CaptureOutcome.Duplicate)
-            {
-                _pendingSecretHash = item.ContentHash;
-                _pendingSecretExpiry = item.ExpiresAt;
-            }
-            Dispatcher.UIThread.Post(RefreshList);
+            if (_pasteStack.IsActive) _pasteStack.Stop();
+            _ = Task.Run(() => OnCaptured(content));
         };
         _monitor.Start();
 
@@ -96,7 +90,49 @@ public partial class MainWindow : Window
         RefreshList();
         StartOcr(_svc.ImagesWithoutOcr(200));
 
-        Task.Run(async () => await MacUpdateChecker.CheckForUpdateAsync());
+        // Update check is strictly opt-in (off by default to keep the app offline).
+        if (settings.CheckForUpdatesAutomatically)
+        {
+            _ = Task.Run(async () =>
+            {
+                var update = await MacUpdateChecker.CheckForUpdateAsync(_shutdownCts.Token).ConfigureAwait(false);
+                if (update is not null)
+                    Console.WriteLine($"[Update] Version {update.TagName} available: {update.ReleaseUrl}");
+            });
+        }
+    }
+
+    private void OnCaptured(CapturedContent content)
+    {
+        if (_svc is null) return;
+        try
+        {
+            var (outcome, item) = _svc.Capture(content);
+            if ((outcome == CaptureOutcome.Stored || (outcome == CaptureOutcome.Duplicate && string.IsNullOrEmpty(item?.OcrText)))
+                && item is { Kind: ContentKind.Image })
+            {
+                StartOcr(new[] { item });
+            }
+            if (item is { IsSensitive: true } && outcome is CaptureOutcome.Stored or CaptureOutcome.Duplicate)
+            {
+                TrackPendingSecret(item.ContentHash, item.ExpiresAt);
+            }
+            Dispatcher.UIThread.Post(RefreshList);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[Capture] {ex.Message}");
+        }
+    }
+
+    private void TrackPendingSecret(string hash, DateTimeOffset? expiresAt)
+    {
+        var effectiveExpiry = expiresAt ?? DateTimeOffset.UtcNow.AddMinutes(5);
+        lock (_secretGate)
+        {
+            _pendingSecretHash = hash;
+            _pendingSecretExpiry = effectiveExpiry;
+        }
     }
 
     public void ShowSettings()
@@ -112,6 +148,7 @@ public partial class MainWindow : Window
         {
             _hotkeys.Register(_svc.Settings.QuickPasteHotkey, () => Dispatcher.UIThread.Post(ToggleWindow));
             RefreshList();
+            UpdatePreview();
         });
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();
@@ -122,7 +159,7 @@ public partial class MainWindow : Window
     {
         if (IsVisible)
         {
-            Hide();
+            HideAndLockSecrets();
         }
         else
         {
@@ -134,9 +171,16 @@ public partial class MainWindow : Window
         }
     }
 
+    private void HideAndLockSecrets()
+    {
+        _revealedIds.Clear();
+        Hide();
+    }
+
     public void ClearHistory()
     {
         _svc?.ClearHistory();
+        _revealedIds.Clear();
         RefreshList();
     }
 
@@ -145,18 +189,32 @@ public partial class MainWindow : Window
         if (_svc is null) return;
         try
         {
-            _svc.CleanupExpired();
-
-            if (_pendingSecretExpiry.HasValue && DateTimeOffset.UtcNow >= _pendingSecretExpiry.Value)
+            if (_svc.CleanupExpired() > 0 && IsVisible)
             {
-                _pendingSecretExpiry = null;
-                _pendingSecretHash = null;
+                RefreshList();
             }
+            WipeExpiredSecretFromPasteboard(force: false);
         }
         catch (Exception ex)
         {
             Console.WriteLine($"[Cleanup] {ex.Message}");
         }
+    }
+
+    private void WipeExpiredSecretFromPasteboard(bool force)
+    {
+        if (_svc is null) return;
+        string? hash;
+        lock (_secretGate)
+        {
+            if (_pendingSecretHash is null || _pendingSecretExpiry is null) return;
+            if (!force && DateTimeOffset.UtcNow < _pendingSecretExpiry.Value) return;
+            hash = _pendingSecretHash;
+            _pendingSecretHash = null;
+            _pendingSecretExpiry = null;
+        }
+
+        MacClipboardMonitor.ClearPasteboardIfMatches(_svc.HashText, hash);
     }
 
     private void StartOcr(IReadOnlyList<ClipboardItem> images)
@@ -165,13 +223,14 @@ public partial class MainWindow : Window
         var svc = _svc;
         var engine = _ocrEngine;
         var scanner = _barcodeScanner;
+        var ct = _shutdownCts.Token;
         lock (_ocrGate)
         {
             _ocrQueue = _ocrQueue.ContinueWith(async _ =>
             {
                 try
                 {
-                    int found = await svc.RunOcrAsync(engine, images, scanner);
+                    int found = await svc.RunOcrAsync(engine, images, scanner, ct);
                     if (found > 0)
                     {
                         Dispatcher.UIThread.Post(() =>
@@ -181,6 +240,8 @@ public partial class MainWindow : Window
                         });
                     }
                 }
+                catch (OperationCanceledException) { }
+                catch (ObjectDisposedException) { }
                 catch (Exception ex)
                 {
                     Console.WriteLine($"[MacOcr] Error recognizing text / QR: {ex.Message}");
@@ -193,7 +254,16 @@ public partial class MainWindow : Window
     {
         if (_svc is null) return;
         var query = SearchBox.Text?.Trim();
-        var results = _svc.Search(string.IsNullOrEmpty(query) ? null : query);
+        List<ClipboardItem> results;
+        try
+        {
+            results = _svc.Search(string.IsNullOrEmpty(query) ? null : query);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[Search] {ex.Message}");
+            results = new List<ClipboardItem>();
+        }
         ItemsList.ItemsSource = results;
         ItemCountText.Text = $"{results.Count} items";
         if (results.Count > 0 && ItemsList.SelectedIndex < 0)
@@ -209,6 +279,15 @@ public partial class MainWindow : Window
         if (ItemsList.SelectedItem is ClipboardItem item)
         {
             PreviewTitle.Text = item.Title;
+
+            // Hide sensitive items until explicitly revealed with Cmd+R (respects BlurSensitive).
+            if (item.IsSensitive && (_svc?.Settings.BlurSensitive ?? true) && !_revealedIds.Contains(item.Id))
+            {
+                var masked = item.Kind == ContentKind.Image ? "•••••••• (Sensitive image hidden)" : ContentClassifier.Mask(item.TextContent ?? "");
+                var msg = $"🔒 Sensitive ({item.ClassificationLabel})\n\n{masked}\n\nHidden to protect credentials. Press ⌘R to reveal.";
+                PreviewContent.Inlines = new InlineCollection { new Run(msg) };
+                return;
+            }
             if (item.Kind == ContentKind.Image)
             {
                 var sb = new StringBuilder();
@@ -292,12 +371,18 @@ public partial class MainWindow : Window
         if (selectedList is { Count: > 1 })
         {
             var merged = MergeService.Merge(selectedList, MergeSeparator.NewLine);
-            _writer.WriteText(merged);
+            bool anySensitive = selectedList.Any(i => i.IsSensitive);
+            _writer.Write(new ClipboardPayload { Text = merged, IsSensitive = anySensitive });
+            if (anySensitive && _svc is not null && !string.IsNullOrEmpty(merged))
+            {
+                var earliest = selectedList.Where(i => i.IsSensitive && i.ExpiresAt.HasValue).Select(i => i.ExpiresAt).Min();
+                TrackPendingSecret(_svc.HashText(merged), earliest);
+            }
             if (_svc is not null)
             {
                 foreach (var m in selectedList) _svc.MarkUsed(m);
             }
-            Hide();
+            HideAndLockSecrets();
             _paste.PasteIntoPreviousWindow();
             return;
         }
@@ -309,7 +394,9 @@ public partial class MainWindow : Window
             if (!plainTextOnly && _paste.IsRemoteDesktopTarget && RemoteCredentials.TryParse(text, out var creds) && creds is not null)
             {
                 _svc?.MarkUsed(item);
-                Hide();
+                if (_svc is not null && !string.IsNullOrEmpty(creds.Password))
+                    TrackPendingSecret(_svc.HashText(creds.Password), DateTimeOffset.UtcNow.AddMinutes(1));
+                HideAndLockSecrets();
                 _paste.PasteRemotePair(_writer, creds.Id, creds.Password);
                 return;
             }
@@ -318,18 +405,29 @@ public partial class MainWindow : Window
             if (payload is not null && !payload.IsEmpty)
             {
                 _writer.Write(payload);
+                if (payload.IsSensitive && _svc is not null && !string.IsNullOrEmpty(payload.Text))
+                    TrackPendingSecret(_svc.HashText(payload.Text), item.ExpiresAt);
                 _svc?.MarkUsed(item);
-                Hide();
+                HideAndLockSecrets();
                 _paste.PasteIntoPreviousWindow();
             }
             else if (!string.IsNullOrEmpty(item.TextContent))
             {
-                _writer.WriteText(item.TextContent);
+                _writer.Write(new ClipboardPayload { Text = item.TextContent, IsSensitive = item.IsSensitive });
+                if (item.IsSensitive && _svc is not null)
+                    TrackPendingSecret(_svc.HashText(item.TextContent), item.ExpiresAt);
                 _svc?.MarkUsed(item);
-                Hide();
+                HideAndLockSecrets();
                 _paste.PasteIntoPreviousWindow();
             }
         }
+    }
+
+    private void ToggleRevealSelected()
+    {
+        if (ItemsList.SelectedItem is not ClipboardItem item || !item.IsSensitive) return;
+        if (!_revealedIds.Add(item.Id)) _revealedIds.Remove(item.Id);
+        UpdatePreview();
     }
 
     private void TogglePinSelected()
@@ -389,7 +487,7 @@ public partial class MainWindow : Window
                 cleanItem.Click += (_, _) =>
                 {
                     _writer.WriteText(cleaned);
-                    Hide();
+                    HideAndLockSecrets();
                 };
                 menu.Items.Add(cleanItem);
                 menu.Items.Add(new Separator());
@@ -408,7 +506,9 @@ public partial class MainWindow : Window
             var autoTabItem = new MenuItem { Header = $"⚡ Auto-Fill {creds.Provider} (ID → Tab → Pass)" };
             autoTabItem.Click += (_, _) =>
             {
-                Hide();
+                if (_svc is not null && !string.IsNullOrEmpty(creds.Password))
+                    TrackPendingSecret(_svc.HashText(creds.Password), DateTimeOffset.UtcNow.AddMinutes(1));
+                HideAndLockSecrets();
                 _paste.PasteRemotePair(_writer, creds.Id, creds.Password);
             };
             menu.Items.Add(autoTabItem);
@@ -421,15 +521,17 @@ public partial class MainWindow : Window
             copyIdItem.Click += (_, _) =>
             {
                 _writer.WriteText(creds.Id);
-                Hide();
+                HideAndLockSecrets();
             };
             menu.Items.Add(copyIdItem);
 
             var copyPassItem = new MenuItem { Header = $"Copy Password ({creds.Password})" };
             copyPassItem.Click += (_, _) =>
             {
-                _writer.WriteText(creds.Password);
-                Hide();
+                _writer.Write(new ClipboardPayload { Text = creds.Password, IsSensitive = true });
+                if (_svc is not null && !string.IsNullOrEmpty(creds.Password))
+                    TrackPendingSecret(_svc.HashText(creds.Password), DateTimeOffset.UtcNow.AddMinutes(1));
+                HideAndLockSecrets();
             };
             menu.Items.Add(copyPassItem);
 
@@ -444,8 +546,11 @@ public partial class MainWindow : Window
                 try
                 {
                     var converted = t.Apply(text);
-                    _writer.WriteText(converted);
-                    Hide();
+                    _writer.Write(new ClipboardPayload { Text = converted, IsSensitive = item.IsSensitive });
+                    if (item.IsSensitive && _svc is not null && !string.IsNullOrEmpty(converted))
+                        TrackPendingSecret(_svc.HashText(converted), item.ExpiresAt);
+                    _svc?.MarkUsed(item);
+                    HideAndLockSecrets();
                     _paste.PasteIntoPreviousWindow();
                 }
                 catch (Exception ex)
@@ -476,7 +581,7 @@ public partial class MainWindow : Window
             IsSensitive = true,
         };
         _pasteStack.Start(new[] { idItem, passItem });
-        Hide();
+        HideAndLockSecrets();
     }
 
     private void OnSearchKeyUp(object? sender, KeyEventArgs e)
@@ -491,7 +596,7 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Escape)
         {
-            Hide();
+            HideAndLockSecrets();
             e.Handled = true;
         }
         else if (e.Key == Key.Enter)
@@ -500,13 +605,18 @@ public partial class MainWindow : Window
             PasteSelected(plainTextOnly);
             e.Handled = true;
         }
+        else if (hasCmd && e.Key == Key.R)
+        {
+            ToggleRevealSelected();
+            e.Handled = true;
+        }
         else if (hasCmd && e.Key == Key.S)
         {
             var items = ItemsList.SelectedItems?.OfType<ClipboardItem>().ToList();
             if (items is { Count: > 1 })
             {
                 _pasteStack.Start(items);
-                Hide();
+                HideAndLockSecrets();
             }
             else if (ItemsList.SelectedItem is ClipboardItem single)
             {
@@ -518,7 +628,7 @@ public partial class MainWindow : Window
                 else
                 {
                     _pasteStack.Start(new[] { single });
-                    Hide();
+                    HideAndLockSecrets();
                 }
             }
             e.Handled = true;
@@ -565,10 +675,24 @@ public partial class MainWindow : Window
         }
     }
 
+    public void ShutdownCleanup()
+    {
+        _cleanupTimer.Stop();
+        WipeExpiredSecretFromPasteboard(force: true);
+        _shutdownCts.Cancel();
+        try { _ocrQueue.Wait(TimeSpan.FromSeconds(2)); } catch { }
+        _pasteStack.Dispose();
+        _hotkeys.Dispose();
+        _monitor.Dispose();
+        _svc?.Dispose();
+        _protector?.Dispose();
+        _shutdownCts.Dispose();
+    }
+
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         e.Cancel = true;
-        Hide();
+        HideAndLockSecrets();
         base.OnClosing(e);
     }
 }

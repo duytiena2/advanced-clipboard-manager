@@ -177,11 +177,45 @@ internal static class NativeMethods
         U = new InputUnion { ki = new KEYBDINPUT { wVk = vk, dwFlags = up ? KEYEVENTF_KEYUP : 0 } },
     };
 
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
     public static string? ProcessNameOfWindow(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero) return null;
         GetWindowThreadProcessId(hwnd, out var pid);
         if (pid == 0) return null;
+
+        // PROCESS_QUERY_LIMITED_INFORMATION succeeds even for elevated/admin processes (e.g. elevated KeePass/1Password)
+        // where Process.GetProcessById().ProcessName throws Win32Exception (Access Denied).
+        IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (hProc != IntPtr.Zero)
+        {
+            try
+            {
+                var sb = new StringBuilder(1024);
+                uint size = (uint)sb.Capacity;
+                if (QueryFullProcessImageName(hProc, 0, sb, ref size) && size > 0)
+                {
+                    return System.IO.Path.GetFileNameWithoutExtension(sb.ToString());
+                }
+            }
+            finally
+            {
+                CloseHandle(hProc);
+            }
+        }
+
         try
         {
             using var p = System.Diagnostics.Process.GetProcessById((int)pid);
@@ -189,5 +223,6 @@ internal static class NativeMethods
         }
         catch (ArgumentException) { return null; }
         catch (InvalidOperationException) { return null; }
+        catch (System.ComponentModel.Win32Exception) { return null; }
     }
 }

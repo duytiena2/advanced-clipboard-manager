@@ -170,12 +170,12 @@ public static class SyntaxHighlighter
             {
                 int start = i;
                 i += 2;
-                while (i < len && !(text[i - 1] == '*' && text[i] == '/'))
+                while (i < len && !(text[i] == '*' && i + 1 < len && text[i + 1] == '/'))
                 {
                     if (text[i] == '\n') { AddRun(p, text[start..i], CommentBrush, isItalic: true); AddLineBreak(p); start = i + 1; }
                     i++;
                 }
-                if (i < len) i++; // consume '/'
+                if (i + 1 < len) i += 2; // consume '*/'
                 if (start < i) AddRun(p, text[start..i], CommentBrush, isItalic: true);
                 continue;
             }
@@ -307,8 +307,11 @@ public static class SyntaxHighlighter
                 continue;
             }
 
-            AddRun(p, c.ToString(), DefaultBrush);
-            i++;
+            // Coalesce whitespace / other characters into one Run to avoid creating thousands of Runs on large JSON.
+            int wsStart = i;
+            while (i < len && text[i] != '\n' && text[i] != '\r' && text[i] != '"' && !char.IsLetterOrDigit(text[i]) && text[i] != '-' && !"{}[],:".Contains(text[i])) i++;
+            if (i > wsStart) AddRun(p, text[wsStart..i], DefaultBrush);
+            else { AddRun(p, c.ToString(), DefaultBrush); i++; }
         }
     }
 
@@ -479,6 +482,10 @@ public static class SyntaxHighlighter
                 continue;
             }
 
+            // Coalesce whitespace / punctuation runs
+            int wsStart = i;
+            while (i < len && (text[i] == ' ' || text[i] == '\t')) i++;
+            if (i > wsStart) { AddRun(p, text[wsStart..i], DefaultBrush); continue; }
             AddRun(p, c.ToString(), PunctuationBrush);
             i++;
         }
@@ -566,6 +573,9 @@ public static class SyntaxHighlighter
                 continue;
             }
 
+            int wsStart = i;
+            while (i < len && (text[i] == ' ' || text[i] == '\t')) i++;
+            if (i > wsStart) { AddRun(p, text[wsStart..i], DefaultBrush); continue; }
             AddRun(p, c.ToString(), DefaultBrush);
             i++;
         }
@@ -596,12 +606,12 @@ public static class SyntaxHighlighter
             {
                 int start = i;
                 i += 2;
-                while (i < len && !(text[i - 1] == '*' && text[i] == '/'))
+                while (i < len && !(text[i] == '*' && i + 1 < len && text[i + 1] == '/'))
                 {
                     if (text[i] == '\n') { AddRun(p, text[start..i], CommentBrush, isItalic: true); AddLineBreak(p); start = i + 1; }
                     i++;
                 }
-                if (i < len) i++;
+                if (i + 1 < len) i += 2;
                 if (start < i) AddRun(p, text[start..i], CommentBrush, isItalic: true);
                 continue;
             }
@@ -652,6 +662,9 @@ public static class SyntaxHighlighter
                 continue;
             }
 
+            int wsStart = i;
+            while (i < len && (text[i] == ' ' || text[i] == '\t')) i++;
+            if (i > wsStart) { AddRun(p, text[wsStart..i], DefaultBrush); continue; }
             AddRun(p, c.ToString(), DefaultBrush);
             i++;
         }

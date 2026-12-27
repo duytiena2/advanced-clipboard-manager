@@ -53,6 +53,26 @@ public sealed class ClipboardService : IDisposable
         _repo = new ClipboardRepository(Path.Combine(dataFolder, "clipboard.db"), enableFullText, protector);
         if (settings.EncryptDatabase != _repo.IsEncrypted && (protector is not null || !settings.EncryptDatabase))
             SetEncryption(settings.EncryptDatabase);
+        if (_repo.IsEncrypted) CleanupOrphanedPlaintextImages();
+    }
+
+    private void CleanupOrphanedPlaintextImages()
+    {
+        try
+        {
+            if (!Directory.Exists(ImagesFolder)) return;
+            var referenced = _repo.AllBinaryPaths();
+            foreach (var file in Directory.GetFiles(ImagesFolder, "*.png"))
+            {
+                var rel = Path.Combine("images", Path.GetFileName(file));
+                if (!referenced.Contains(rel))
+                {
+                    try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     public bool IsEncrypted => _repo.IsEncrypted;
@@ -113,6 +133,10 @@ public sealed class ClipboardService : IDisposable
         {
             var tmp = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllBytes(tmp, _repo.IsEncrypted ? _repo.ProtectBytes(png) : png);
+            if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
+            {
+                try { File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+            }
             try
             {
                 File.Move(tmp, fullPath, overwrite: true);
@@ -158,7 +182,7 @@ public sealed class ClipboardService : IDisposable
         if (result.IsSensitive)
         {
             if (Settings.NeverStorePrivateKeys && result.Subtype == "private-key") return (CaptureOutcome.SkippedByPrivacyRule, null);
-            if (Settings.NeverStorePasswords && result.Subtype == "password") return (CaptureOutcome.SkippedByPrivacyRule, null);
+            if (Settings.NeverStorePasswords && result.Subtype is "password" or "connection-string") return (CaptureOutcome.SkippedByPrivacyRule, null);
         }
 
         var now = _clock.Now;
@@ -234,7 +258,10 @@ public sealed class ClipboardService : IDisposable
 
     public void AddRecentSearch(string query)
     {
+        if (string.IsNullOrWhiteSpace(query) || SensitiveDataDetector.Detect(query) is not null) return;
         Settings.AddRecentSearch(query);
+        // Do not persist plaintext search queries to settings.json while database encryption is active.
+        if (IsEncrypted) return;
         try { Settings.Save(Path.Combine(DataFolder, "settings.json")); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -330,7 +357,13 @@ public sealed class ClipboardService : IDisposable
         if (clean.Length > Settings.MaxTextChars) clean = clean[..(int)Settings.MaxTextChars];
         bool secret = clean.Length > 0 && (SensitiveDataDetector.Detect(clean) is not null ||
                                            clean.Split('\n').Any(l => SensitiveDataDetector.Detect(l) is not null));
-        if (secret) clean = "";
+        if (secret)
+        {
+            var sensitiveExpiry = Expiration.ExpiresAt(new ClipboardItem { Kind = ContentKind.Sensitive, Subtype = "token", IsPinned = item.IsPinned }, _clock.Now);
+            _repo.MarkImageSensitive(item, sensitiveExpiry);
+            HistoryChanged?.Invoke(this, EventArgs.Empty);
+            return false;
+        }
         _repo.SetOcrText(item, clean.Replace("\n", Environment.NewLine));
         HistoryChanged?.Invoke(this, EventArgs.Empty);
         return clean.Length > 0;
@@ -447,7 +480,7 @@ public sealed class ClipboardService : IDisposable
     /// <summary>Text of the most recent copy that is neither a snippet, an image nor a secret.</summary>
     public string? LatestHistoryText() =>
         _repo.Search(new SearchQuery { Sensitive = false }, 20, pinnedFirst: false)
-            .FirstOrDefault(i => i.Kind is not (ContentKind.Snippet or ContentKind.Image) && !string.IsNullOrEmpty(i.TextContent))?.TextContent;
+            .FirstOrDefault(i => !i.IsSensitive && i.Kind is not (ContentKind.Snippet or ContentKind.Image) && !string.IsNullOrEmpty(i.TextContent))?.TextContent;
 
     public List<ClipboardItem> Snippets() => _repo.Search(new SearchQuery { Kind = ContentKind.Snippet }, int.MaxValue, pinnedFirst: false)
         .OrderBy(s => s.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
@@ -539,13 +572,13 @@ public sealed class ClipboardService : IDisposable
         HistoryChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Removes expired items and their files. Returns how many were removed.</summary>
+    /// <summary>Removes expired items and their files. Returns how many items were removed.</summary>
     public int CleanupExpired()
     {
         var paths = _repo.DeleteExpired(_clock.Now, out int deletedCount);
         paths.ForEach(DeleteBinary);
         if (deletedCount > 0) HistoryChanged?.Invoke(this, EventArgs.Empty);
-        return paths.Count;
+        return deletedCount;
     }
 
     public void ClearHistory()
@@ -556,15 +589,21 @@ public sealed class ClipboardService : IDisposable
 
     public int Count() => _repo.Count();
 
-    public string? FullBinaryPath(ClipboardItem item) =>
-        item.BinaryPath is null ? null : Path.Combine(_dataFolder, item.BinaryPath);
+    public string? FullBinaryPath(ClipboardItem item) => ResolveSafeDataPath(item.BinaryPath);
+
+    private string? ResolveSafeDataPath(string? relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath)) return null;
+        var baseDir = Path.GetFullPath(_dataFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                      + Path.DirectorySeparatorChar;
+        var full = Path.GetFullPath(Path.Combine(baseDir, relativePath));
+        return full.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase) ? full : null;
+    }
 
     private void DeleteBinary(string? relativePath)
     {
-        if (string.IsNullOrEmpty(relativePath)) return;
-        var full = Path.GetFullPath(Path.Combine(_dataFolder, relativePath));
-        // Only ever delete inside our own data folder.
-        if (!full.StartsWith(Path.GetFullPath(_dataFolder), StringComparison.OrdinalIgnoreCase)) return;
+        var full = ResolveSafeDataPath(relativePath);
+        if (full is null) return;
         try { if (File.Exists(full)) File.Delete(full); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 

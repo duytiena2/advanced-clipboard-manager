@@ -49,8 +49,26 @@ public sealed class ClipboardItem
     /// <summary>Text recognized in an image. Null = not processed yet, "" = no text found.</summary>
     public string? OcrText { get; set; }
 
+    private string? _cachedLabel;
+    private ContentKind _cachedLabelKind;
+    private string? _cachedLabelSubtype;
+    private string? _cachedLabelText;
+
     public string ClassificationIcon => ContentClassifier.GetClassificationIcon(Kind, Subtype, TextContent);
-    public string ClassificationLabel => ContentClassifier.GetClassificationLabel(Kind, Subtype, TextContent);
+    public string ClassificationLabel
+    {
+        get
+        {
+            if (_cachedLabel is null || _cachedLabelKind != Kind || _cachedLabelSubtype != Subtype || !ReferenceEquals(_cachedLabelText, TextContent))
+            {
+                _cachedLabelKind = Kind;
+                _cachedLabelSubtype = Subtype;
+                _cachedLabelText = TextContent;
+                _cachedLabel = ContentClassifier.GetClassificationLabel(Kind, Subtype, TextContent);
+            }
+            return _cachedLabel;
+        }
+    }
     public string ClassificationHeader => $"{ClassificationIcon} {ClassificationLabel}";
     public string TimeAgo => Humanize.Ago(LastCopiedAt, DateTimeOffset.UtcNow);
 

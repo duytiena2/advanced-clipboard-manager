@@ -62,53 +62,84 @@ internal sealed class WindowsPasteSimulator : IPasteSimulator
 
     public void PasteIntoPreviousWindow() => _ = PasteAsync();
 
+    private async Task<bool> WaitForTargetFocusAsync()
+    {
+        if (_target == IntPtr.Zero || !NativeMethods.IsWindow(_target)) return false;
+        NativeMethods.SetForegroundWindow(_target);
+
+        // Wait briefly for the intended target window to actually receive focus; never blind-paste into the wrong window.
+        bool focused = false;
+        for (int i = 0; i < 10; i++)
+        {
+            await Task.Delay(20);
+            if (NativeMethods.GetForegroundWindow() == _target)
+            {
+                focused = true;
+                break;
+            }
+        }
+        if (!focused) return false;
+
+        // Wait (briefly) until the user has released modifier keys (including Ctrl from Ctrl+1..9), otherwise Ctrl+V conflicts.
+        for (int i = 0; i < 25 && ModifiersDown(); i++) await Task.Delay(20);
+        return NativeMethods.GetForegroundWindow() == _target;
+    }
+
     private async Task PasteAsync()
     {
-        if (_target == IntPtr.Zero || !NativeMethods.IsWindow(_target)) return;
-        NativeMethods.SetForegroundWindow(_target);
-        await Task.Delay(60); // let the target window take focus
-
-        // Wait (briefly) until the user has released modifier keys, otherwise Ctrl+V becomes Ctrl+Shift+V etc.
-        for (int i = 0; i < 25 && ModifiersDown(); i++) await Task.Delay(20);
-
-        SendCtrlV();
+        try
+        {
+            if (!await WaitForTargetFocusAsync()) return;
+            SendCtrlV();
+        }
+        catch (Exception ex)
+        {
+            App.Log(ex);
+        }
     }
 
     public async Task PasteRemotePairAsync(IClipboardWriter writer, string id, string password, bool sendEnter = false)
     {
-        if (_target == IntPtr.Zero || !NativeMethods.IsWindow(_target)) return;
-        NativeMethods.SetForegroundWindow(_target);
-        await Task.Delay(60);
-
-        for (int i = 0; i < 25 && ModifiersDown(); i++) await Task.Delay(20);
-
-        // 1. Paste ID
-        writer.WriteText(id);
-        SendCtrlV();
-        await Task.Delay(90);
-
-        // 2. Send TAB key to jump from Partner ID to Password input field
-        var tabInputs = new[]
+        try
         {
-            NativeMethods.Key(NativeMethods.VK_TAB, up: false),
-            NativeMethods.Key(NativeMethods.VK_TAB, up: true),
-        };
-        NativeMethods.SendInput((uint)tabInputs.Length, tabInputs, Marshal.SizeOf<NativeMethods.INPUT>());
-        await Task.Delay(90);
+            if (!await WaitForTargetFocusAsync()) return;
 
-        // 3. Paste Password
-        writer.WriteText(password);
-        SendCtrlV();
-
-        if (sendEnter)
-        {
+            // 1. Paste ID
+            writer.Write(new ClipboardManager.Core.Models.ClipboardPayload { Text = id, IsSensitive = false });
+            SendCtrlV();
             await Task.Delay(90);
-            var enterInputs = new[]
+
+            if (NativeMethods.GetForegroundWindow() != _target) return;
+
+            // 2. Send TAB key to jump from Partner ID to Password input field
+            var tabInputs = new[]
             {
-                NativeMethods.Key(0x0D /* VK_RETURN */, up: false),
-                NativeMethods.Key(0x0D, up: true),
+                NativeMethods.Key(NativeMethods.VK_TAB, up: false),
+                NativeMethods.Key(NativeMethods.VK_TAB, up: true),
             };
-            NativeMethods.SendInput((uint)enterInputs.Length, enterInputs, Marshal.SizeOf<NativeMethods.INPUT>());
+            NativeMethods.SendInput((uint)tabInputs.Length, tabInputs, Marshal.SizeOf<NativeMethods.INPUT>());
+            await Task.Delay(90);
+
+            if (NativeMethods.GetForegroundWindow() != _target) return;
+
+            // 3. Paste Password (marked sensitive so Windows Cloud Clipboard / history never logs it)
+            writer.Write(new ClipboardManager.Core.Models.ClipboardPayload { Text = password, IsSensitive = true });
+            SendCtrlV();
+
+            if (sendEnter && NativeMethods.GetForegroundWindow() == _target)
+            {
+                await Task.Delay(90);
+                var enterInputs = new[]
+                {
+                    NativeMethods.Key(0x0D /* VK_RETURN */, up: false),
+                    NativeMethods.Key(0x0D, up: true),
+                };
+                NativeMethods.SendInput((uint)enterInputs.Length, enterInputs, Marshal.SizeOf<NativeMethods.INPUT>());
+            }
+        }
+        catch (Exception ex)
+        {
+            App.Log(ex);
         }
     }
 
@@ -125,7 +156,7 @@ internal sealed class WindowsPasteSimulator : IPasteSimulator
     }
 
     private static bool ModifiersDown() =>
-        IsDown(NativeMethods.VK_SHIFT) || IsDown(NativeMethods.VK_MENU) || IsDown(NativeMethods.VK_LWIN) || IsDown(NativeMethods.VK_RWIN);
+        IsDown(NativeMethods.VK_CONTROL) || IsDown(NativeMethods.VK_SHIFT) || IsDown(NativeMethods.VK_MENU) || IsDown(NativeMethods.VK_LWIN) || IsDown(NativeMethods.VK_RWIN);
 
     private static bool IsDown(ushort vk) => (NativeMethods.GetAsyncKeyState(vk) & 0x8000) != 0;
 }

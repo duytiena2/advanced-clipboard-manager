@@ -88,6 +88,8 @@ public sealed class ClipboardRepository : IDisposable
         {
             if (_protector is null) throw new InvalidOperationException("The clipboard database is encrypted, but no data protector is available.");
             _hashKey = UnprotectBase64(GetSetting("hash_key") ?? throw new InvalidOperationException("Encrypted database has no hash key."));
+            // Crash recovery: remove any leftover on-disk FTS table from an interrupted encryption switch.
+            if (FullTextEnabled) _db.Execute("DROP TABLE IF EXISTS main.clipboard_search;");
         }
         // v4 indexes with FoldForSearch (đ → d) and image OCR text, so older on-disk indexes are rebuilt once.
         int.TryParse(GetSetting("schema_version"), out var storedVersion);
@@ -430,8 +432,9 @@ public sealed class ClipboardRepository : IDisposable
     private void IndexForSearch(ClipboardItem item)
     {
         if (!FullTextEnabled) return;
-        // Sensitive values are never put in the full-text index; images are found by the text recognized in them.
-        var content = item.IsSensitive ? "" : item.Kind == ContentKind.Image ? item.OcrText ?? "" : item.TextContent ?? "";
+        // Sensitive values (including their masked titles) are never put in the full-text index.
+        if (item.IsSensitive) return;
+        var content = item.Kind == ContentKind.Image ? item.OcrText ?? "" : item.TextContent ?? "";
         _db.Execute($"INSERT INTO {Fts}(rowid, title, content) VALUES (?, ?, ?);", item.Id, FoldForSearch(item.Title), FoldForSearch(content));
     }
 
@@ -451,11 +454,20 @@ public sealed class ClipboardRepository : IDisposable
         // Without FTS5 the terms are matched in C# after loading (and decrypting) the rows, ignoring case and accents
         // like FTS does. SQL LIKE can't: it is accent-sensitive and can't see encrypted columns.
         bool filterInMemory = query.Terms.Count > 0 && !FullTextEnabled;
+        string? ftsExpr = null;
 
         if (query.Terms.Count > 0 && FullTextEnabled)
         {
-            where.Add($"i.id IN (SELECT rowid FROM {Fts} WHERE clipboard_search MATCH ?)");
-            args.Add(BuildFtsExpression(query.Terms));
+            ftsExpr = BuildFtsExpression(query.Terms);
+            if (ftsExpr.Length > 0)
+            {
+                where.Add($"i.id IN (SELECT rowid FROM {Fts} WHERE clipboard_search MATCH ?)");
+                args.Add(ftsExpr);
+            }
+            else
+            {
+                filterInMemory = true;
+            }
         }
         if (query.Kind is not null) { where.Add("i.content_type = ?"); args.Add(query.Kind.Value.ToString()); }
         if (query.Subtype is not null) { where.Add("i.subtype = ?"); args.Add(query.Subtype); }
@@ -472,16 +484,42 @@ public sealed class ClipboardRepository : IDisposable
             sql.Append(" LIMIT ?");
             args.Add(limit);
         }
-        var rows = _db.Query(sql.Append(';').ToString(), Map, args.ToArray());
-        return filterInMemory ? rows.Where(i => MatchesAllTerms(i, query.Terms)).Take(limit).ToList() : rows;
+        try
+        {
+            var rows = _db.Query(sql.Append(';').ToString(), Map, args.ToArray());
+            return filterInMemory ? rows.Where(i => MatchesAllTerms(i, query.Terms)).Take(limit).ToList() : rows;
+        }
+        catch (SqliteException) when (ftsExpr is not null)
+        {
+            // Fallback to in-memory matching if FTS5 rejects an unusual token sequence.
+            return SearchInMemory(query, limit, pinnedFirst);
+        }
+    }
+
+    private List<ClipboardItem> SearchInMemory(SearchQuery query, int limit, bool pinnedFirst)
+    {
+        var where = new List<string>();
+        var args = new List<object?>();
+        if (query.Kind is not null) { where.Add("i.content_type = ?"); args.Add(query.Kind.Value.ToString()); }
+        if (query.Subtype is not null) { where.Add("i.subtype = ?"); args.Add(query.Subtype); }
+        if (query.Pinned is not null) { where.Add("i.is_pinned = ?"); args.Add(query.Pinned.Value); }
+        if (query.Sensitive is not null) { where.Add("i.is_sensitive = ?"); args.Add(query.Sensitive.Value); }
+        if (query.Before is not null) { where.Add("i.last_copied_at < ?"); args.Add(query.Before.Value); }
+        if (query.After is not null) { where.Add("i.last_copied_at >= ?"); args.Add(query.After.Value); }
+        var sql = new StringBuilder($"SELECT {Columns} FROM clipboard_items i");
+        if (where.Count > 0) sql.Append(" WHERE ").Append(string.Join(" AND ", where));
+        sql.Append(pinnedFirst ? " ORDER BY i.is_pinned DESC, i.last_copied_at DESC;" : " ORDER BY i.last_copied_at DESC;");
+        var rows = _db.Query(sql.ToString(), Map, args.ToArray());
+        return query.Terms.Count > 0 ? rows.Where(i => MatchesAllTerms(i, query.Terms)).Take(limit).ToList() : rows.Take(limit).ToList();
     }
 
     private static bool MatchesAllTerms(ClipboardItem item, List<string> terms)
     {
+        if (item.IsSensitive) return false;
         var compare = CultureInfo.InvariantCulture.CompareInfo;
         const CompareOptions opts = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace;
         bool In(string? s, string t) => s is not null && compare.IndexOf(FoldForSearch(s), FoldForSearch(t), opts) >= 0;
-        return terms.All(t => In(item.Title, t) || (!item.IsSensitive && (In(item.TextContent, t) || In(item.OcrText, t))));
+        return terms.All(t => In(item.Title, t) || In(item.TextContent, t) || In(item.OcrText, t));
     }
 
     /// <summary>
@@ -510,13 +548,16 @@ public sealed class ClipboardRepository : IDisposable
     /// <returns>Binary payload path of the deleted item (to remove from disk), if any.</returns>
     public string? Delete(long id)
     {
-        return _db.InTransaction(() =>
+        var (path, wasSensitive) = _db.InTransaction(() =>
         {
-            var path = _db.Scalar("SELECT binary_path FROM clipboard_items WHERE id = ?;", r => r.GetStringOrNull(0), id);
+            var row = _db.Scalar("SELECT binary_path, is_sensitive FROM clipboard_items WHERE id = ?;",
+                r => (Path: r.GetStringOrNull(0), Sensitive: r.GetBool(1)), id);
             _db.Execute("DELETE FROM clipboard_items WHERE id = ?;", id);
             if (FullTextEnabled) _db.Execute($"DELETE FROM {Fts} WHERE rowid = ?;", id);
-            return path;
+            return row;
         });
+        if (wasSensitive) CheckpointWal();
+        return path;
     }
 
     /// <summary>Deletes every item whose expiry has passed. Pinned items are never touched.</summary>
@@ -540,13 +581,13 @@ public sealed class ClipboardRepository : IDisposable
             maxItems);
     }
 
-    /// <summary>Replaces an item's title/text (snippet edits) and re-indexes it.</summary>
+    /// <summary>Replaces an item's title/text/subtype (snippet edits) and re-indexes it.</summary>
     public void UpdateContent(ClipboardItem item)
     {
         _db.InTransaction(() =>
         {
-            _db.Execute("UPDATE clipboard_items SET title = ?, text_content = ?, content_hash = ?, size_bytes = ?, workspace = ? WHERE id = ?;",
-                Protect(item.Title), Protect(item.TextContent), item.ContentHash, item.SizeBytes, item.Workspace, item.Id);
+            _db.Execute("UPDATE clipboard_items SET subtype = ?, title = ?, text_content = ?, content_hash = ?, size_bytes = ?, workspace = ? WHERE id = ?;",
+                item.Subtype, Protect(item.Title), Protect(item.TextContent), item.ContentHash, item.SizeBytes, item.Workspace, item.Id);
             if (FullTextEnabled)
             {
                 _db.Execute($"DELETE FROM {Fts} WHERE rowid = ?;", item.Id);
@@ -554,6 +595,30 @@ public sealed class ClipboardRepository : IDisposable
             }
             return 0;
         });
+    }
+
+    /// <summary>Marks an image as sensitive (e.g. OCR detected a secret inside the screenshot), clears OCR text, and updates expiry.</summary>
+    public void MarkImageSensitive(ClipboardItem item, DateTimeOffset? expiresAt)
+    {
+        _db.InTransaction(() =>
+        {
+            var effectiveExpiry = item.IsPinned ? null : expiresAt;
+            if (_db.Execute("UPDATE clipboard_items SET is_sensitive = 1, ocr_text = ?, expires_at = ? WHERE id = ?;",
+                Protect(""), (object?)effectiveExpiry, item.Id) == 0) return 0;
+            item.IsSensitive = true;
+            item.OcrText = "";
+            item.ExpiresAt = effectiveExpiry;
+            if (FullTextEnabled) _db.Execute($"DELETE FROM {Fts} WHERE rowid = ?;", item.Id);
+            return 0;
+        });
+    }
+
+    public HashSet<string> AllBinaryPaths() =>
+        new(_db.Query("SELECT binary_path FROM clipboard_items WHERE binary_path IS NOT NULL;", r => r.GetString(0)), StringComparer.OrdinalIgnoreCase);
+
+    public void CheckpointWal()
+    {
+        try { _db.Execute("PRAGMA main.wal_checkpoint(TRUNCATE);"); } catch (SqliteException) { }
     }
 
     /// <summary>Updates an item's title (custom rename) and re-indexes it for full-text search.</summary>
@@ -602,19 +667,23 @@ public sealed class ClipboardRepository : IDisposable
     private List<string> DeleteWhere(string condition, out int deletedCount, params object?[] args)
     {
         int count = 0;
+        bool hadSensitive = false;
         var paths = _db.InTransaction(() =>
         {
-            var victims = _db.Query($"SELECT id, binary_path FROM clipboard_items WHERE {condition};",
-                r => (Id: r.GetInt64(0), Path: r.GetStringOrNull(1)), args);
+            var victims = _db.Query($"SELECT id, binary_path, is_sensitive FROM clipboard_items WHERE {condition};",
+                r => (Id: r.GetInt64(0), Path: r.GetStringOrNull(1), Sensitive: r.GetBool(2)), args);
             count = victims.Count;
             foreach (var v in victims)
             {
+                hadSensitive |= v.Sensitive;
                 _db.Execute("DELETE FROM clipboard_items WHERE id = ?;", v.Id);
                 if (FullTextEnabled) _db.Execute($"DELETE FROM {Fts} WHERE rowid = ?;", v.Id);
             }
             return victims.Where(v => v.Path is not null).Select(v => v.Path!).ToList();
         });
         deletedCount = count;
+        // Flush zeroed secure_delete pages out of the WAL immediately when sensitive items are removed.
+        if (hadSensitive) CheckpointWal();
         return paths;
     }
 
@@ -622,11 +691,18 @@ public sealed class ClipboardRepository : IDisposable
 
     public long TotalSizeBytes() => _db.Scalar("SELECT COALESCE(SUM(size_bytes), 0) FROM clipboard_items;", r => r.GetInt64(0));
 
-
-
-    /// <summary>FTS5 expression: each term quoted (so user input can't inject operators) with prefix matching.</summary>
-    internal static string BuildFtsExpression(IEnumerable<string> terms) =>
-        string.Join(" AND ", terms.Select(t => "\"" + FoldForSearch(t).Replace("\"", "\"\"") + "\"*"));
+    /// <summary>FTS5 expression: each term sanitized and quoted (so user input can't inject operators or NUL bytes) with prefix matching.</summary>
+    internal static string BuildFtsExpression(IEnumerable<string> terms)
+    {
+        var parts = new List<string>();
+        foreach (var raw in terms)
+        {
+            var cleaned = new string(FoldForSearch(raw).Where(c => !char.IsControl(c)).ToArray()).Trim();
+            if (cleaned.Length == 0) continue;
+            parts.Add("\"" + cleaned.Replace("\"", "\"\"") + "\"*");
+        }
+        return string.Join(" AND ", parts);
+    }
 
 
     private ClipboardItem Map(SqliteRow r) => new()

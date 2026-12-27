@@ -24,6 +24,8 @@ public partial class SettingsWindow : Window
     private readonly ObservableCollection<SnippetRow> _snippets = new();
     private string _hotkey;
     private bool _initializingLang;
+    private readonly string _initialLanguage;
+    private bool _saved;
 
     public static readonly DependencyProperty SidebarHeadingProperty =
         DependencyProperty.Register(nameof(SidebarHeading), typeof(string), typeof(SettingsWindow), new PropertyMetadata("Settings"));
@@ -60,6 +62,9 @@ public partial class SettingsWindow : Window
         ("password", "Passwords"),
     };
 
+    private static string GetKindLocKey(string key) =>
+        key.Equals("password", StringComparison.OrdinalIgnoreCase) ? "Kind_Password" : $"Kind_{key}";
+
     internal SettingsWindow(ClipboardService svc, string settingsPath, string? ocrLanguage)
     {
         _svc = svc;
@@ -74,6 +79,8 @@ public partial class SettingsWindow : Window
         CaptureBox.IsChecked = s.CaptureEnabled;
         MaxItemsBox.Text = s.MaxItems.ToString();
         OcrBox.IsChecked = s.OcrEnabled;
+        AutoUpdateBox.IsChecked = s.CheckForUpdatesAutomatically;
+        _initialLanguage = LocalizationService.NormalizeLanguageCode(s.Language);
 
         TransparencyBox.IsChecked = s.EnableTransparency;
         OpacitySlider.Value = s.TransparencyOpacity;
@@ -90,7 +97,7 @@ public partial class SettingsWindow : Window
         EncryptBox.IsChecked = svc.IsEncrypted;
 
         foreach (var (key, label) in RetentionKinds)
-            _retention.Add(new RetentionRow(key, LocalizationService.Get("Kind_" + key, label), s.RetentionMinutes.TryGetValue(key, out var m) ? m : 0));
+            _retention.Add(new RetentionRow(key, LocalizationService.Get(GetKindLocKey(key)), s.RetentionMinutes.TryGetValue(key, out var m) ? m : 0));
         RetentionGrid.ItemsSource = _retention;
 
 
@@ -123,6 +130,11 @@ public partial class SettingsWindow : Window
 
         SaveButton.Click += (_, _) => Save();
         CancelButton.Click += (_, _) => Close();
+        Closed += (_, _) =>
+        {
+            // Revert live language preview if the user cancelled or closed without saving.
+            if (!_saved) LocalizationService.SetLanguage(_initialLanguage);
+        };
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -212,6 +224,8 @@ public partial class SettingsWindow : Window
         OcrHint.Text = _ocrLanguage is null
             ? LocalizationService.Get("Settings_OcrNoLang")
             : LocalizationService.Get("Settings_OcrRecognizes", _ocrLanguage);
+        AutoUpdateBox.Content = LocalizationService.Get("Settings_AutoUpdate");
+        AutoUpdateHint.Text = LocalizationService.Get("Settings_AutoUpdateHint");
 
         TransparencyHeading.Text = LocalizationService.Get("Settings_TransparencyHeading", "Widget & Transparency");
         TransparencyBox.Content = LocalizationService.Get("Settings_Transparency");
@@ -234,7 +248,7 @@ public partial class SettingsWindow : Window
         }
         foreach (var r in _retention)
         {
-            r.Label = LocalizationService.Get("Kind_" + r.Key, r.Key);
+            r.Label = LocalizationService.Get(GetKindLocKey(r.Key));
         }
 
         SnippetHint.Text = LocalizationService.Get("Settings_SnippetsHint",
@@ -282,6 +296,7 @@ public partial class SettingsWindow : Window
         s.CaptureEnabled = CaptureBox.IsChecked == true;
         s.MaxItems = maxItems;
         s.OcrEnabled = OcrBox.IsChecked == true;
+        s.CheckForUpdatesAutomatically = AutoUpdateBox.IsChecked == true;
         s.EnableTransparency = false;
         s.TransparencyOpacity = 1.0;
         s.DetectSensitive = DetectSensitiveBox.IsChecked == true;
@@ -299,6 +314,7 @@ public partial class SettingsWindow : Window
             Fail(-1, "Could not save settings.json: " + ex.Message);
             return;
         }
+        _saved = true;
         Saved?.Invoke(oldHotkey);
         Close();
     }

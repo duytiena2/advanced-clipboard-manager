@@ -65,12 +65,18 @@ public static class LocalizationService
         string? value = null;
         if (Translations.TryGetValue(_currentLanguage, out var langDict))
         {
-            langDict.TryGetValue(key, out value);
+            if (!langDict.TryGetValue(key, out value))
+            {
+                value = langDict.FirstOrDefault(kv => string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase)).Value;
+            }
         }
 
         if (value is null && _currentLanguage != "en" && Translations.TryGetValue("en", out var enDict))
         {
-            enDict.TryGetValue(key, out value);
+            if (!enDict.TryGetValue(key, out value))
+            {
+                value = enDict.FirstOrDefault(kv => string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase)).Value;
+            }
         }
 
         value ??= key;
@@ -120,6 +126,8 @@ public static class LocalizationService
             ["Settings_Ocr"] = "Recognize text in copied images (Windows OCR, offline)",
             ["Settings_OcrNoLang"] = "No OCR language is installed. Add a language with OCR support in Windows Settings › Time & language › Language.",
             ["Settings_OcrRecognizes"] = "Recognizes {0}. Add more languages in Windows Settings › Time & language › Language (e.g. Vietnamese).",
+            ["Settings_AutoUpdate"] = "Automatically check for updates on startup (GitHub Releases)",
+            ["Settings_AutoUpdateHint"] = "Off by default so the app stays completely offline. When enabled, contacts api.github.com on startup; installers require SHA-256 verification.",
             ["Settings_Transparency"] = "Enable iOS-style frosted glass transparency",
             ["Settings_Opacity"] = "Opacity",
             ["Settings_TransparencyHint"] = "Windows 11 Acrylic blur + translucent rounded widget card like modern iOS.",
@@ -130,7 +138,7 @@ public static class LocalizationService
             ["Settings_ExcludedApps"] = "Don't record copies from these apps",
             ["Settings_ExcludedHint"] = "One app per line (process name, e.g. KeePass). Matches any app whose name contains it.",
             ["Settings_Encrypt"] = "Encrypt the history with my Windows account (DPAPI)",
-            ["Settings_EncryptHint"] = "Text, formatting and images are encrypted on disk; only your Windows account on this PC can read them, without a password. The search index is kept in memory. Changing this rewrites the whole history (a few seconds).",
+            ["Settings_EncryptHint"] = "Text, formatting and images are encrypted on disk; only your Windows account on this PC can read them, without a password (protects against offline/other-user access, not malware running as your active account). The search index is kept in memory.",
 
             ["Settings_RetentionHint"] = "How long each kind of item is kept, in minutes. 0 = keep until deleted. Pinned items and snippets never expire.",
             ["Settings_Kind"] = "Kind",
@@ -269,6 +277,8 @@ public static class LocalizationService
             ["Settings_Ocr"] = "Nhận diện chữ trong ảnh sao chép (Windows OCR, offline)",
             ["Settings_OcrNoLang"] = "Chưa cài ngôn ngữ OCR. Thêm ngôn ngữ hỗ trợ OCR trong Windows Settings › Time & language › Language.",
             ["Settings_OcrRecognizes"] = "Nhận diện {0}. Cài thêm ngôn ngữ trong Windows Settings › Time & language › Language (ví dụ: Tiếng Việt).",
+            ["Settings_AutoUpdate"] = "Tự động kiểm tra bản cập nhật khi khởi động (GitHub Releases)",
+            ["Settings_AutoUpdateHint"] = "Tắt mặc định để ứng dụng hoàn toàn ngoại tuyến. Khi bật, kết nối api.github.com lúc khởi động và bắt buộc xác thực SHA-256 trước khi cài.",
             ["Settings_Transparency"] = "Bật hiệu ứng trong suốt kính mờ kiểu iOS",
             ["Settings_Opacity"] = "Độ mờ đục",
             ["Settings_TransparencyHint"] = "Hiệu ứng làm mờ Acrylic Windows 11 + thẻ widget bo góc trong suốt như iOS.",
@@ -279,7 +289,7 @@ public static class LocalizationService
             ["Settings_ExcludedApps"] = "Không ghi bản sao chép từ các ứng dụng này",
             ["Settings_ExcludedHint"] = "Mỗi dòng một ứng dụng (tên tiến trình, ví dụ: KeePass).",
             ["Settings_Encrypt"] = "Mã hóa lịch sử bằng tài khoản Windows (DPAPI)",
-            ["Settings_EncryptHint"] = "Văn bản, định dạng và ảnh được mã hóa trên đĩa; chỉ tài khoản Windows của bạn trên máy này mới có thể mở.",
+            ["Settings_EncryptHint"] = "Văn bản, định dạng và ảnh được mã hóa trên đĩa; chỉ tài khoản Windows của bạn trên máy này mới mở được (chống đọc offline/tài khoản khác, không chống mã độc chạy cùng phiên người dùng hiện tại). Chỉ mục tìm kiếm chỉ nằm trong RAM.",
 
             ["Settings_RetentionHint"] = "Thời gian lưu trữ từng loại mục (tính theo phút). 0 = lưu cho đến khi xóa. Mục đã ghim và mẫu văn bản không bao giờ hết hạn.",
             ["Settings_Kind"] = "Loại nội dung",

@@ -49,33 +49,40 @@ internal static class MacSyntaxHighlighter
         @"(?<word>\b[A-Za-z_][A-Za-z0-9_]*\b)|" +
         @"(?<ws>\s+)|" +
         @"(?<other>[^\w\s])",
-        RegexOptions.Compiled);
+        RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(150));
+
+    private const int MaxPreviewChars = 20_000;
 
     public static void Highlight(SelectableTextBlock block, ClipboardItem item)
     {
         block.Inlines?.Clear();
         if (string.IsNullOrEmpty(item.TextContent)) return;
 
-        var text = item.TextContent;
-        // Limit highlight length for performance
-        if (text.Length > 20000)
-        {
-            block.Inlines?.Add(new Run(text));
-            return;
-        }
+        var raw = item.TextContent;
+        var text = raw.Length > MaxPreviewChars ? raw[..MaxPreviewChars] + "\n…" : raw;
 
         bool isSql = item.Subtype.Equals("sql", StringComparison.OrdinalIgnoreCase);
         bool isJson = item.Subtype.Equals("json", StringComparison.OrdinalIgnoreCase);
         bool isCode = item.Kind == ContentKind.Code || isSql || isJson;
 
-        if (!isCode)
+        if (!isCode || raw.Length > MaxPreviewChars)
         {
             block.Inlines?.Add(new Run(text));
             return;
         }
 
         var inlines = new InlineCollection();
-        var matches = TokenRegex.Matches(text);
+        MatchCollection matches;
+        try
+        {
+            matches = TokenRegex.Matches(text);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            block.Inlines?.Add(new Run(text));
+            return;
+        }
 
         foreach (Match m in matches)
         {

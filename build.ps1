@@ -16,8 +16,11 @@ param(
     [switch]$Msix,
     [switch]$SkipTests,
     [ValidateSet('Debug', 'Release')] [string]$Configuration = 'Release',
-    # Official SQLite DLL (includes FTS5). Override if this version is no longer hosted.
+    # Official SQLite DLL (includes FTS5) with pinned SHA-256 verification.
     [string]$SqliteUrl = 'https://www.sqlite.org/2025/sqlite-dll-win-x64-3500400.zip',
+    [string]$SqliteDllSha256 = '70450594D9F5743484723E8A27B08F76257E32854FBE6943C96B2AEFCDF1CE3B',
+    # Pinned Microsoft.Windows.SDK.BuildTools version for reproducible MSIX packaging when Windows SDK is absent.
+    [string]$SdkBuildToolsVersion = '10.0.26100.1742',
     [string]$AppVersion = '',
     # MSIX identity. For the Store, use the values from Partner Center > Product identity
     # (CI reads them from the MSIX_* repository variables). The defaults only suit local testing.
@@ -74,7 +77,14 @@ if (-not (Test-Path $dll)) {
         Invoke-WebRequest -Uri $SqliteUrl -OutFile $zip -UseBasicParsing
         Expand-Archive -Path $zip -DestinationPath $lib -Force
         Remove-Item $zip -ErrorAction SilentlyContinue
-        Write-Host "sqlite3.dll saved to $lib"
+        if ($SqliteDllSha256 -and (Test-Path $dll)) {
+            $actual = (Get-FileHash -Path $dll -Algorithm SHA256).Hash
+            if ($actual -ne $SqliteDllSha256.ToUpperInvariant()) {
+                Remove-Item $dll -Force -ErrorAction SilentlyContinue
+                throw "SHA-256 mismatch for sqlite3.dll! Expected $SqliteDllSha256, got $actual."
+            }
+        }
+        Write-Host "sqlite3.dll verified and saved to $lib"
     }
     catch {
         Write-Warning "Could not download sqlite3.dll ($($_.Exception.Message))."
@@ -188,9 +198,9 @@ if ($Msix) {
         $tools = Join-Path $PSScriptRoot '.tools\sdk-buildtools'
         $makeappx = Find-MakeAppx $tools
         if (-not $makeappx) {
-            Write-Host 'Windows SDK not found - downloading Microsoft.Windows.SDK.BuildTools from nuget.org...'
+            Write-Host "Windows SDK not found - downloading pinned Microsoft.Windows.SDK.BuildTools $SdkBuildToolsVersion from nuget.org..."
             $feed = 'https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.buildtools'
-            $ver = (Invoke-RestMethod "$feed/index.json").versions | Where-Object { $_ -notmatch '-' } | Select-Object -Last 1
+            $ver = $SdkBuildToolsVersion
             $nupkg = Join-Path $env:TEMP "sdk-buildtools.$ver.zip"
             Invoke-WebRequest "$feed/$ver/microsoft.windows.sdk.buildtools.$ver.nupkg" -OutFile $nupkg -UseBasicParsing
             Expand-Archive $nupkg -DestinationPath $tools -Force

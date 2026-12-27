@@ -158,4 +158,18 @@ public sealed class LocalizationTests
 
         LocalizationService.SetLanguage("en");
     }
+
+    [Test]
+    public void Kind_Password_Case_Insensitive_Lookup()
+    {
+        LocalizationService.SetLanguage("en");
+        Assert.Equal("Passwords", LocalizationService.Get("Kind_Password"));
+        Assert.Equal("Passwords", LocalizationService.Get("Kind_password"));
+
+        LocalizationService.SetLanguage("vi");
+        Assert.Equal("Mật khẩu", LocalizationService.Get("Kind_Password"));
+        Assert.Equal("Mật khẩu", LocalizationService.Get("Kind_password"));
+
+        LocalizationService.SetLanguage("en");
+    }
 }

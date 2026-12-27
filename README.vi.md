@@ -17,18 +17,17 @@ Trình quản lý clipboard ưu tiên bảo mật cục bộ (**local-first**) v
 | Tự động phân loại | Bộ quy tắc chạy cục bộ kèm điểm độ tin cậy giúp nhận diện: SQL, JSON, XML, YAML, shell, mã nguồn, nhật ký (log), URL (GitHub…), email, số điện thoại, số, địa chỉ IP và markdown. |
 | Xem trước thông minh | Tự động thay đổi giao diện theo định dạng nội dung: tô màu cú pháp (syntax highlighting) cho SQL, JSON, XML, YAML và mã nguồn; xem ảnh với kích thước/định dạng (`PNG · 1103 × 593`) kèm trình đọc chữ OCR; thẻ URL trực quan hỗ trợ mở trình duyệt và phân tích chi tiết link; giao diện bảo vệ chuyên biệt cho dữ liệu nhạy cảm kèm phím bấm **Ctrl+R** để mở khóa. |
 | Tìm kiếm thông minh | Tích hợp SQLite FTS5 tìm kiếm tiền tố (prefix matching), **hỗ trợ tiếng Việt không dấu** (`chao` tìm ra `chào`, `don` tìm ra `đơn`), kèm bộ lọc linh hoạt: `type:sql`, `type:snippet`, `type:image`, `pinned:true`, `after:2026-09-01`, `before:…`, `sensitive:true`. |
-| Giữ nguyên định dạng | Giữ nguyên định dạng HTML/RTF khi copy, nhấn **Enter** dán nguyên định dạng. **Ctrl+Shift+Enter** dán văn bản thuần plain text (với hình ảnh: dán đoạn chữ nhận diện được từ ảnh). |
+| Giữ nguyên định dạng | Giữ nguyên định dạng HTML/RTF khi copy, nhấn **Enter** dán nguyên định dạng. **Shift+Enter** (hoặc **Ctrl+Shift+Enter**) dán văn bản thuần plain text (với hình ảnh: dán đoạn chữ nhận diện được từ ảnh). |
 | Dán theo số thứ tự | 9 dòng đầu tiên được đánh số: **Ctrl+1…9** dán trực tiếp mục tương ứng (**Ctrl+Shift+1…9** dán văn bản thuần). |
 | Biến đổi văn bản (Transforms) | **Ctrl+K** (hoặc chuột phải) chuyển đổi nội dung trước khi dán: chữ HOA/thường/Title/Sentence case, xóa khoảng trắng thừa, gộp dòng, xóa dòng trống, format/minify JSON, định dạng SQL, mã hóa & giải mã Base64 / URL. |
 | Ngăn xếp dán liên tiếp (Paste stack) | Đánh dấu các mục bằng **Ctrl+Space** theo thứ tự bạn cần, bấm **Ctrl+S**, sau đó mỗi lần bấm **Ctrl+V** trong bất kỳ ứng dụng nào sẽ dán mục kế tiếp — cực kỳ tiện khi điền form hoặc nhập liệu. Tự động dừng khi dán hết, khi copy nội dung mới hoặc bấm dừng từ khay hệ thống. |
 | Đoạn mẫu & template (Snippets) | Lưu trữ các đoạn văn bản tái sử dụng không bao giờ hết hạn: **Ctrl+N** lưu nội dung đang chọn làm snippet, **Ctrl+E** chỉnh sửa snippet, hoặc quản lý trong Cài đặt. Hỗ trợ biến động: `{date}`, `{time}`, `{datetime}`, `{date:dd/MM/yyyy}`, `{clipboard}`, `{uuid}`. |
-| OCR nhận diện chữ trong ảnh | Hình ảnh sao chép được quét chữ tự động bằng công cụ OCR offline (Windows.Media.Ocr trên Windows 10/11 và Apple Vision Framework trên macOS), giúp tìm kiếm ảnh chụp màn hình bằng nội dung chữ bên trong và dán ảnh dưới dạng văn bản (Shift+Enter). Hoạt động hoàn toàn offline, bảo mật và hỗ trợ nhiều ngôn ngữ. |
-| Gắn cố định cạnh màn hình (Sidebar) | **Ctrl+D** gắn bảng Quick Paste cố định vào mép phải hoặc trái màn hình dạng AppBar (Windows, chiếm không gian cố định giống thanh taskbar). Cửa sổ luôn hiển thị và dán vào ứng dụng bạn dùng gần nhất. |
-| Mã hóa dữ liệu | Tùy chọn: mã hóa toàn bộ lịch sử bằng tài khoản Windows (DPAPI), không cần nhập mật khẩu. Văn bản, định dạng, chữ OCR và ảnh được mã hóa trên ổ đĩa; chỉ mục tìm kiếm chỉ lưu trong bộ nhớ RAM; phát hiện trùng lặp bằng keyed hash. |
+| OCR & QR/Barcode | Hình ảnh sao chép được quét chữ và mã QR/Barcode tự động hoàn toàn offline (Windows.Media.Ocr + ZXing.Net trên Windows 10/11 và Apple Vision Framework trên macOS), giúp tìm kiếm ảnh chụp màn hình bằng chữ/QR bên trong và dán dưới dạng văn bản (**Shift+Enter**). |
+| Mã hóa dữ liệu | Bật mặc định: mã hóa trên đĩa bằng tài khoản Windows (DPAPI) hoặc AES-256-GCM với khóa lưu trong macOS Login Keychain. Văn bản, định dạng, chữ OCR và ảnh được mã hóa trên ổ đĩa; chỉ mục tìm kiếm chỉ lưu trong RAM; phát hiện trùng lặp bằng keyed hash; bật `PRAGMA secure_delete=ON` để xóa sạch dữ liệu nhạy cảm hết hạn. |
 | Ghim mục quan trọng (Pin) | **Ctrl+P**. Các mục đã ghim không bao giờ bị xóa tự động và luôn xuất hiện ở đầu danh sách. |
-| Tự động xóa theo thời gian | Cấu hình thời gian lưu trữ riêng cho từng loại: dữ liệu nhạy cảm (secrets) 5 phút, mật khẩu 1 phút, văn bản 1 ngày, code/URL 7 ngày, hình ảnh 1 giờ. Có thể tùy chỉnh trong cài đặt. |
-| Bảo vệ dữ liệu nhạy cảm | Tự động phát hiện API key, token, JWT, AWS key, private key, connection string và mật khẩu; che dấu trong danh sách và không ghi vào chỉ mục tìm kiếm. Nội dung được ẩn ở khung xem trước cho đến khi bấm **Ctrl+R**, và tự động xóa khỏi clipboard hệ thống khi hết hạn. Riêng Private key không bao giờ bị lưu vào ổ đĩa. |
-| Quyền riêng tư & bảo mật | Toàn bộ dữ liệu lưu trữ cục bộ tại `%LOCALAPPDATA%\ClipboardManager` (Windows) hoặc `~/Library/Application Support/ClipboardManager` (macOS). Tôn trọng cờ "không ghi lại" (don't record me) từ các ứng dụng quản lý mật khẩu (1Password, KeePass, Bitwarden…). Ứng dụng hoàn toàn không gửi bất kỳ dữ liệu nào qua mạng. |
+| Tự động xóa theo thời gian | Cấu hình thời gian lưu trữ riêng cho từng loại: dữ liệu nhạy cảm (secrets) 5 phút, mật khẩu 1 phút (chặn lưu mặc định), hình ảnh 1 giờ, văn bản/số/tệp tin 1 ngày, URL/email/SĐT 3 ngày, code 7 ngày. Có thể tùy chỉnh trong cài đặt. |
+| Bảo vệ dữ liệu nhạy cảm | Tự động phát hiện API key, token, JWT, AWS key, private key, connection string và mật khẩu; che dấu trong danh sách và không ghi vào chỉ mục tìm kiếm. Nội dung được ẩn ở khung xem trước cho đến khi bấm **Ctrl+R** (**⌘R** trên macOS), và tự động xóa khỏi clipboard hệ thống khi hết hạn. Private key, mật khẩu và connection string không bị lưu vào ổ đĩa theo mặc định. |
+| Quyền riêng tư & bảo mật | Toàn bộ dữ liệu lưu trữ cục bộ tại `%LOCALAPPDATA%\ClipboardManager` (Windows) hoặc `~/Library/Application Support/ClipboardManager` (macOS). Tôn trọng cờ loại trừ chuẩn của hệ điều hành (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory`, `org.nspasteboard.ConcealedType` / `TransientType`) và danh sách ứng dụng loại trừ (1Password, KeePass, Bitwarden, Apple Passwords, Keychain Access…). Hoàn toàn ngoại tuyến theo mặc định; kiểm tra cập nhật GitHub Releases là thủ công hoặc opt-in trong Cài đặt và bắt buộc xác thực SHA-256. |
 | Chọn nhiều & gộp dòng | **Ctrl+Space** để đánh dấu nhiều mục. Nhấn **Enter** dán tất cả các mục đã chọn gộp lại cùng lúc (mỗi mục một dòng). |
 | Khay hệ thống (System Tray) | Tạm dừng sao chép, xóa lịch sử (giữ lại mục ghim và snippet), dừng paste stack, mở cài đặt, kiểm tra cập nhật, khởi động cùng Windows, mở thư mục dữ liệu. |
 
@@ -38,21 +37,20 @@ Trình quản lý clipboard ưu tiên bảo mật cục bộ (**local-first**) v
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` | Di chuyển điều hướng |
 | `Enter` | Dán mục được chọn (nếu chọn nhiều mục sẽ gộp lại để dán) |
-| `Ctrl+Shift+Enter` | Dán dưới dạng văn bản thuần (plain text) |
+| `Shift+Enter` / `Ctrl+Shift+Enter` | Dán dưới dạng văn bản thuần (plain text) |
 | `Ctrl+1` … `Ctrl+9` | Dán nhanh mục số 1…9 (kèm `Shift` để dán plain text) |
 | `Ctrl+K` / Chuột phải | Mở menu biến đổi văn bản trước khi dán |
 | `Ctrl+C` | Copy vào clipboard mà không thực hiện dán (hoặc copy đoạn bôi đen trong khung xem trước) |
 | Click / bôi đen trong khung xem trước | Chọn văn bản một phần (`Ctrl+C` để copy, `Enter` để dán vùng chọn, menu chuột phải) |
 | `Ctrl+P` | Ghim / bỏ ghim mục |
+| `F2` | Đổi tên / đặt biệt danh tùy chỉnh cho mục |
 | `Ctrl+Space` | Đánh dấu chọn nhiều mục (giữ đúng thứ tự đánh dấu) |
 | `Ctrl+S` | Bắt đầu chuỗi dán liên tiếp (paste stack) với các mục đã đánh dấu |
 | `Ctrl+N` / `Ctrl+E` | Lưu thành snippet mới / chỉnh sửa snippet đang chọn |
 | `Ctrl+R` | Hiển thị nội dung nhạy cảm đang bị che |
 | `Ctrl+T` | Ghim cửa sổ palette luôn nổi trên màn hình và dán vào ứng dụng vừa kích hoạt |
-| `Ctrl+D` | Gắn cửa sổ làm sidebar: phải → trái → tắt |
 | `Ctrl+L` | Chuyển đổi tỷ lệ chia: 25/75, 30/70, 40/60, 50/50 |
 | `Ctrl+M` | Chuyển đổi chế độ Widget thu nhỏ / cửa sổ mở rộng |
-| `Ctrl+Shift+T` | Bật / tắt hiệu ứng kính mờ trong suốt (Acrylic glass) |
 | `Ctrl+,` | Mở cửa sổ Cài đặt (Settings) |
 | `F1` | Xem danh sách hướng dẫn toàn bộ phím tắt |
 | `Del` | Xóa mục khỏi lịch sử (khi con trỏ nằm ở cuối ô tìm kiếm) |
@@ -103,7 +101,7 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
-Ứng dụng tự động kiểm tra bản phát hành mới khi khởi động và qua menu khay hệ thống (**Check for updates…**), thông báo ngay khi có bản cập nhật mới.
+Bạn có thể kiểm tra bản phát hành mới thủ công qua menu khay hệ thống (**Check for updates…**), hoặc bật tùy chọn tự động kiểm tra khi khởi động trong Cài đặt (**Chung**). Bộ cập nhật Windows bắt buộc xác thực checksum SHA-256 với `SHA256SUMS.txt` của bản phát hành trước khi chạy trình cài đặt.
 
 ## Kiểm thử (Tests)
 

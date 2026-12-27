@@ -42,6 +42,7 @@ public sealed class SqliteDb : IDisposable
 {
     private IntPtr _db;
     private readonly object _gate = new();
+    private int _txDepth;
 
     public SqliteDb(string path)
     {
@@ -57,10 +58,35 @@ public sealed class SqliteDb : IDisposable
                 "SQLite native library not found. Place sqlite3.dll next to the app (build.ps1 downloads it) " +
                 "or make sure winsqlite3.dll / libsqlite3 is available.", ex);
         }
-        if (rc != SQLITE_OK) throw new SqliteException(rc, "cannot open database " + path);
+        if (rc != SQLITE_OK)
+        {
+            var err = _db != IntPtr.Zero ? (Marshal.PtrToStringUTF8(sqlite3_errmsg(_db)) ?? "cannot open database") : "cannot open database";
+            if (_db != IntPtr.Zero)
+            {
+                sqlite3_close_v2(_db);
+                _db = IntPtr.Zero;
+            }
+            throw new SqliteException(rc, $"{err} ({path})");
+        }
+        RestrictUnixPermissions(path);
         sqlite3_busy_timeout(_db, 3000);
         Execute("PRAGMA journal_mode=WAL;");
         Execute("PRAGMA foreign_keys=ON;");
+        Execute("PRAGMA secure_delete=ON;");
+    }
+
+    private static void RestrictUnixPermissions(string path)
+    {
+        if ((OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) && path != ":memory:" && File.Exists(path))
+        {
+            try { File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite); }
+            catch { /* filesystem may not support POSIX modes */ }
+        }
+    }
+
+    private void EnsureOpen()
+    {
+        if (_db == IntPtr.Zero) throw new ObjectDisposedException(nameof(SqliteDb));
     }
 
     public object SyncRoot => _gate;
@@ -112,24 +138,31 @@ public sealed class SqliteDb : IDisposable
 
     public long LastInsertRowId
     {
-        get { lock (_gate) return sqlite3_last_insert_rowid(_db); }
+        get { lock (_gate) { EnsureOpen(); return sqlite3_last_insert_rowid(_db); } }
     }
 
-    /// <summary>Runs <paramref name="work"/> inside a transaction (re-entrant lock held throughout).</summary>
+    /// <summary>Runs <paramref name="work"/> inside a transaction (re-entrant lock held throughout; nested calls use SAVEPOINT).</summary>
     public T InTransaction<T>(Func<T> work)
     {
         lock (_gate)
         {
-            Execute("BEGIN IMMEDIATE;");
+            EnsureOpen();
+            bool nested = _txDepth > 0;
+            string sp = $"sp_{_txDepth}";
+            Execute(nested ? $"SAVEPOINT {sp};" : "BEGIN IMMEDIATE;");
+            _txDepth++;
             try
             {
                 var result = work();
-                Execute("COMMIT;");
+                _txDepth--;
+                Execute(nested ? $"RELEASE SAVEPOINT {sp};" : "COMMIT;");
                 return result;
             }
             catch
             {
-                try { Execute("ROLLBACK;"); } catch { /* ignore */ }
+                _txDepth--;
+                try { Execute(nested ? $"ROLLBACK TO SAVEPOINT {sp};" : "ROLLBACK;"); } catch { /* ignore */ }
+                if (nested) { try { Execute($"RELEASE SAVEPOINT {sp};"); } catch { /* ignore */ } }
                 throw;
             }
         }
@@ -152,6 +185,7 @@ public sealed class SqliteDb : IDisposable
 
     private IntPtr Prepare(string sql, object?[] args)
     {
+        EnsureOpen();
         var bytes = Utf8Z(sql);
         int rc = sqlite3_prepare_v2(_db, bytes, bytes.Length, out var stmt, IntPtr.Zero);
         if (rc != SQLITE_OK) Throw(rc);
@@ -197,6 +231,7 @@ public sealed class SqliteDb : IDisposable
         {
             if (_db != IntPtr.Zero)
             {
+                try { Execute("PRAGMA main.wal_checkpoint(TRUNCATE);"); } catch { /* best-effort flush */ }
                 sqlite3_close_v2(_db);
                 _db = IntPtr.Zero;
             }

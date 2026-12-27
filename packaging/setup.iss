@@ -62,14 +62,16 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
 
 [Code]
-{ The tray app has no visible window to close, so stop it before replacing or removing its files
-  (works the same in silent mode, unlike AppMutex which aborts there). }
+{ Ask the running app to close gracefully first so SQLite can flush/checkpoint its WAL,
+  falling back to /F only if it does not exit within a short grace period. }
 procedure StopRunningApp();
 var
   ResultCode: Integer;
 begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(1200);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(500);
+  Sleep(400);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

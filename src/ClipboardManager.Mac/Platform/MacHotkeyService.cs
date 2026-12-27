@@ -90,6 +90,11 @@ internal sealed class MacHotkeyService : IHotkeyService
             MacNative.UnregisterEventHotKey(_hotKeyRef);
             _hotKeyRef = IntPtr.Zero;
         }
+        if (_handlerRef != IntPtr.Zero)
+        {
+            MacNative.RemoveEventHandler(_handlerRef);
+            _handlerRef = IntPtr.Zero;
+        }
     }
 
     private static bool TryParseGesture(string gesture, out uint keyCode, out uint modifiers)
@@ -140,8 +145,9 @@ internal sealed class MacHotkeyService : IHotkeyService
             "J" => 0x26,
             "K" => 0x28,
             "SPACE" => 0x31,
-            _ => 0x09 // fallback to V
+            _ => uint.MaxValue
         };
+        if (keyCode == uint.MaxValue) return false;
 
         for (int i = 0; i < parts.Length - 1; i++)
         {

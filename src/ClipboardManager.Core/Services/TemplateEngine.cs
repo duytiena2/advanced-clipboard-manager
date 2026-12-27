@@ -50,6 +50,14 @@ public static class TemplateEngine
 
             int end = template.IndexOf('}', i + 1);
             if (end < 0) { sb.Append(template, i, template.Length - i); break; }
+            int nestedOpen = template.IndexOf('{', i + 1);
+            if (nestedOpen >= 0 && nestedOpen < end)
+            {
+                // Advance to the inner '{' so "{hello {date}}" still expands {date}.
+                sb.Append(template, i, nestedOpen - i);
+                i = nestedOpen - 1;
+                continue;
+            }
             var token = template[(i + 1)..end];
             int colon = token.IndexOf(':');
             var name = (colon < 0 ? token : token[..colon]).Trim().ToLowerInvariant();

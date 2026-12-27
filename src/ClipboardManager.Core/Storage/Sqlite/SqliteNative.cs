@@ -31,15 +31,30 @@ internal static class SqliteNative
     private static IntPtr Resolve(string name, Assembly assembly, DllImportSearchPath? path)
     {
         if (name != Lib) return IntPtr.Zero;
-        string[] candidates = OperatingSystem.IsWindows()
-            ? new[] { "sqlite3", "e_sqlite3", "winsqlite3" }
-            : OperatingSystem.IsMacOS()
-                ? new[] { "libsqlite3.dylib", "/usr/lib/libsqlite3.dylib", "sqlite3" }
-                : new[] { "libsqlite3.so.0", "libsqlite3.so", "/usr/lib/x86_64-linux-gnu/libsqlite3.so.0", "/usr/lib/x86_64-linux-gnu/libsqlite3.so", "/usr/lib/aarch64-linux-gnu/libsqlite3.so.0", "/usr/lib/aarch64-linux-gnu/libsqlite3.so", "sqlite3" };
+        if (OperatingSystem.IsWindows())
+        {
+            // Never search CWD or PATH on Windows to prevent DLL search-order hijacking (e.g. portable runs in Downloads).
+            const DllImportSearchPath safeWin = DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32;
+            foreach (var c in new[] { "sqlite3", "e_sqlite3", "winsqlite3" })
+            {
+                if (NativeLibrary.TryLoad(c, assembly, safeWin, out var h)) return h;
+            }
+            return IntPtr.Zero;
+        }
+
+        string[] candidates = OperatingSystem.IsMacOS()
+            ? new[] { "/usr/lib/libsqlite3.dylib", "libsqlite3.dylib", "sqlite3" }
+            : new[] { "/usr/lib/x86_64-linux-gnu/libsqlite3.so.0", "/usr/lib/aarch64-linux-gnu/libsqlite3.so.0", "/usr/lib/x86_64-linux-gnu/libsqlite3.so", "/usr/lib/aarch64-linux-gnu/libsqlite3.so", "libsqlite3.so.0", "libsqlite3.so", "sqlite3" };
         foreach (var c in candidates)
         {
-            if (NativeLibrary.TryLoad(c, assembly, DllImportSearchPath.SafeDirectories | DllImportSearchPath.ApplicationDirectory, out var h)) return h;
-            if (NativeLibrary.TryLoad(c, out h)) return h;
+            if (Path.IsPathRooted(c))
+            {
+                if (NativeLibrary.TryLoad(c, out var h)) return h;
+            }
+            else if (NativeLibrary.TryLoad(c, assembly, DllImportSearchPath.SafeDirectories | DllImportSearchPath.ApplicationDirectory, out var h))
+            {
+                return h;
+            }
         }
         return IntPtr.Zero;
     }

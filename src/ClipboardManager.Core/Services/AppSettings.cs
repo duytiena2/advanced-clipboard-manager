@@ -64,9 +64,17 @@ public sealed class AppSettings
     public bool BlurSensitive { get; set; } = true;
     /// <summary>Encrypt the history with the OS account protector (DPAPI on Windows, AES-GCM key on macOS): database fields and images; the search index stays in memory.</summary>
     public bool EncryptDatabase { get; set; } = true;
+    /// <summary>Check GitHub Releases automatically on startup (off by default to remain strictly offline unless opted in).</summary>
+    public bool CheckForUpdatesAutomatically { get; set; } = false;
     /// <summary>Recognize text in copied images (Windows OCR, offline) so they can be searched and pasted as text.</summary>
     public bool OcrEnabled { get; set; } = true;
-    public List<string> ExcludedApplications { get; set; } = new() { "1Password", "KeePass", "KeePassXC", "Bitwarden", "LastPass" };
+    public List<string> ExcludedApplications { get; set; } = new()
+    {
+        "1Password", "KeePass", "KeePassXC", "Bitwarden", "LastPass",
+        "Dashlane", "NordPass", "Proton Pass", "Enpass", "RoboForm", "Vaultwarden",
+        "Keychain Access", "Passwords", "MacPass", "Strongbox",
+        "CredentialUIBroker", "Authy", "Yubico Authenticator", "2FAS",
+    };
 
     /// <summary>Retention per kind in minutes. Missing or ≤ 0 = never expires.</summary>
     public Dictionary<string, int> RetentionMinutes { get; set; } = DefaultRetention();
@@ -114,11 +122,21 @@ public sealed class AppSettings
         return new AppSettings();
     }
 
+    private static readonly object SaveGate = new();
+
     public void Save(string path)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        var tmp = path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOpts));
-        File.Move(tmp, path, overwrite: true);
+        lock (SaveGate)
+        {
+            var fullPath = Path.GetFullPath(path);
+            Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+            var tmp = $"{fullPath}.{Guid.NewGuid():N}.tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOpts));
+            if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
+            {
+                try { File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+            }
+            File.Move(tmp, fullPath, overwrite: true);
+        }
     }
 }

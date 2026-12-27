@@ -48,7 +48,10 @@ internal sealed class PasteKeyWatcher : IDisposable
             else if (pasteKey && !_keyHeld && (info.flags & LLKHF_INJECTED) == 0)
             {
                 bool ctrl = IsDown(NativeMethods.VK_CONTROL), shift = IsDown(NativeMethods.VK_SHIFT), alt = IsDown(NativeMethods.VK_MENU);
-                bool paste = (info.vkCode == NativeMethods.VK_V && ctrl && !alt) || (info.vkCode == VK_INSERT && shift && !ctrl && !alt);
+                bool win = IsDown(NativeMethods.VK_LWIN) || IsDown(NativeMethods.VK_RWIN);
+                // Require !shift && !win on Ctrl+V so Ctrl+Shift+V (Quick Paste) does not advance the paste stack.
+                bool paste = (info.vkCode == NativeMethods.VK_V && ctrl && !shift && !alt && !win)
+                          || (info.vkCode == VK_INSERT && shift && !ctrl && !alt && !win);
                 if (paste)
                 {
                     _keyHeld = true; // auto-repeat while held counts once

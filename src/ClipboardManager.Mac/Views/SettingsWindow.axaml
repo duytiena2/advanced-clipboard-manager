@@ -31,6 +31,7 @@
                         <StackPanel Spacing="10">
                             <CheckBox x:Name="CaptureBox" Content="Enable automatic clipboard capture"/>
                             <CheckBox x:Name="StartupBox" Content="Launch at system login"/>
+                            <CheckBox x:Name="AutoUpdateBox" Content="Automatically check for updates on startup (GitHub Releases)"/>
                         </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
@@ -40,8 +41,8 @@
             <TabItem Header="Security &amp; Privacy">
                 <ScrollViewer Padding="10">
                     <StackPanel Spacing="16">
-                        <CheckBox x:Name="EncryptBox" Content="Encrypt database &amp; images (AES-256)"/>
-                        <TextBlock Text="Data is stored securely on disk and cannot be read without your user account key." FontSize="11" Opacity="0.6" Margin="28,-10,0,0"/>
+                        <CheckBox x:Name="EncryptBox" Content="Encrypt database &amp; images (AES-256-GCM via macOS Keychain)"/>
+                        <TextBlock Text="Data is encrypted on disk with a key stored in your macOS Login Keychain." FontSize="11" Opacity="0.6" Margin="28,-10,0,0"/>
 
                         <CheckBox x:Name="DetectSensitiveBox" Content="Detect and mask sensitive secrets (API keys, passwords, tokens)"/>
                         <CheckBox x:Name="OcrBox" Content="Enable offline OCR text extraction from images (Apple Vision)"/>

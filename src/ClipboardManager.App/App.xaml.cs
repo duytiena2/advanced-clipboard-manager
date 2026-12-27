@@ -34,12 +34,14 @@ public partial class App : Application
     private DispatcherTimer? _cleanupTimer;
     private PasteStackController? _pasteStack;
 
-    // Most recent sensitive capture: when it expires we also wipe it from the OS clipboard if it is still there.
+    // Most recent sensitive capture/paste: when it expires we also wipe it from the OS clipboard if it is still there.
+    private readonly object _secretGate = new();
     private string? _pendingSecretHash;
     private DateTimeOffset? _pendingSecretExpiry;
 
     private EventWaitHandle? _showWindowEvent;
     private RegisteredWaitHandle? _showWindowWaitHandle;
+    private readonly CancellationTokenSource _shutdownCts = new();
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -205,10 +207,13 @@ public partial class App : Application
             if (_svc is not null) StartOcr(_svc.ImagesWithoutOcr(200));
         }));
 
-        // Background update check for non-packaged builds (MSIX is updated by Microsoft Store)
-        if (!PackageInfo.IsPackaged)
+        // Background update check is strictly opt-in for non-packaged builds (MSIX is updated by Microsoft Store).
+        if (!PackageInfo.IsPackaged && settings.CheckForUpdatesAutomatically)
         {
-            Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_ => Dispatcher.BeginInvoke(new Action(() => RunUpdateCheck(silent: true))));
+            Task.Delay(TimeSpan.FromSeconds(5), _shutdownCts.Token).ContinueWith(t =>
+            {
+                if (!t.IsCanceled) Dispatcher.BeginInvoke(new Action(() => RunUpdateCheck(silent: true)));
+            }, TaskScheduler.Default);
         }
     }
 
@@ -225,13 +230,22 @@ public partial class App : Application
             }
             if (item is { IsSensitive: true } && (outcome is CaptureOutcome.Stored or CaptureOutcome.Duplicate))
             {
-                _pendingSecretHash = item.ContentHash;
-                _pendingSecretExpiry = item.ExpiresAt;
+                TrackPendingSecret(item.ContentHash, item.ExpiresAt);
             }
         }
         catch (Exception ex)
         {
             Log(ex);
+        }
+    }
+
+    private void TrackPendingSecret(string hash, DateTimeOffset? expiresAt)
+    {
+        var effectiveExpiry = expiresAt ?? DateTimeOffset.UtcNow.AddMinutes(5);
+        lock (_secretGate)
+        {
+            _pendingSecretHash = hash;
+            _pendingSecretExpiry = effectiveExpiry;
         }
     }
 
@@ -250,6 +264,7 @@ public partial class App : Application
         }
 
         var palette = new QuickPasteWindow(_svc!, _writer!, _paste!);
+        palette.SensitivePasted += TrackPendingSecret;
         palette.PasteStackRequested += items => _pasteStack?.Start(items);
         palette.StopPasteStackRequested += () => _pasteStack?.Stop("Paste stack stopped.");
         palette.OpenSettingsRequested += ShowSettings;
@@ -394,6 +409,7 @@ public partial class App : Application
     {
         if (_svc is null || !_svc.Settings.OcrEnabled || images.Count == 0) return;
         var svc = _svc;
+        var ct = _shutdownCts.Token;
         lock (_ocrGate) // called from capture threads and the UI thread
         {
             _ocrQueue = _ocrQueue.ContinueWith(async _ =>
@@ -403,8 +419,10 @@ public partial class App : Application
                     var engine = GetOrCreateOcrEngine();
                     var scanner = GetOrCreateBarcodeScanner();
                     if (!engine.IsAvailable && !scanner.IsAvailable) return;
-                    await svc.RunOcrAsync(engine, images, scanner);
+                    await svc.RunOcrAsync(engine, images, scanner, ct);
                 }
+                catch (OperationCanceledException) { }
+                catch (ObjectDisposedException) { }
                 catch (Exception ex) { Log(ex); }
             }, TaskScheduler.Default).Unwrap();
         }
@@ -429,13 +447,17 @@ public partial class App : Application
         }
     }
 
-    private void WipeExpiredSecretFromClipboard()
+    private void WipeExpiredSecretFromClipboard(bool force = false)
     {
-        if (_pendingSecretHash is null || _pendingSecretExpiry is null) return;
-        if (DateTimeOffset.UtcNow < _pendingSecretExpiry.Value) return;
-        var hash = _pendingSecretHash;
-        _pendingSecretHash = null;
-        _pendingSecretExpiry = null;
+        string? hash;
+        lock (_secretGate)
+        {
+            if (_pendingSecretHash is null || _pendingSecretExpiry is null) return;
+            if (!force && DateTimeOffset.UtcNow < _pendingSecretExpiry.Value) return;
+            hash = _pendingSecretHash;
+            _pendingSecretHash = null;
+            _pendingSecretExpiry = null;
+        }
         try
         {
             if (!WpfClipboard.ContainsText()) return;
@@ -491,28 +513,29 @@ public partial class App : Application
     {
         if (_tray is null) return;
 
-        if (string.IsNullOrWhiteSpace(update.DownloadUrl))
+        if (string.IsNullOrWhiteSpace(update.DownloadUrl) || string.IsNullOrWhiteSpace(update.Sha256SumsUrl))
         {
-            OpenShell(update.ReleaseUrl);
+            if (UpdateChecker.IsAllowedReleaseUrl(update.ReleaseUrl)) OpenShell(update.ReleaseUrl);
             return;
         }
 
         var result = MessageBox.Show(
             $"A new version of Advanced Clipboard Manager ({update.TagName}) is available.\n\n" +
-            "Would you like to download and install it now?\nThe app will restart automatically after updating.",
+            "Would you like to download, verify (SHA-256), and install it now?\nThe app will restart automatically after updating.",
             "Update Available",
             MessageBoxButton.YesNo,
             MessageBoxImage.Information);
 
         if (result != MessageBoxResult.Yes) return;
 
-        _tray.ShowBalloon("Updating Clipboard Manager", $"Downloading version {update.TagName} in the background…");
+        _tray.ShowBalloon("Updating Clipboard Manager", $"Downloading & verifying version {update.TagName}…");
 
-        var installerPath = await Task.Run(() => UpdateChecker.DownloadInstallerAsync(update));
-        if (string.IsNullOrEmpty(installerPath) || !File.Exists(installerPath))
+        var download = await Task.Run(() => UpdateChecker.DownloadAndVerifyInstallerAsync(update));
+        if (!download.HashVerified || string.IsNullOrEmpty(download.FilePath) || !File.Exists(download.FilePath))
         {
-            _tray.ShowBalloon("Update failed", "Could not download the update. Opening release page in browser…", warning: true);
-            OpenShell(update.ReleaseUrl);
+            _tray.ShowBalloon("Update verification failed",
+                $"{download.Error ?? "Could not verify the installer."} Opening the GitHub release page instead.", warning: true);
+            if (UpdateChecker.IsAllowedReleaseUrl(update.ReleaseUrl)) OpenShell(update.ReleaseUrl);
             return;
         }
 
@@ -520,8 +543,8 @@ public partial class App : Application
         {
             var installerProcess = Process.Start(new ProcessStartInfo
             {
-                FileName = installerPath,
-                Arguments = "/SILENT",
+                FileName = download.FilePath,
+                Arguments = "/SILENT /CLOSEAPPLICATIONS",
                 UseShellExecute = true
             });
 
@@ -534,7 +557,8 @@ public partial class App : Application
                     "Programs", "Advanced Clipboard Manager", "ClipboardManager.exe");
             }
 
-            if (installerProcess is not null && !string.IsNullOrEmpty(appExePath))
+            if (installerProcess is not null && !string.IsNullOrEmpty(appExePath) &&
+                appExePath.IndexOfAny(new[] { '"', '&', '|', '^', '%', '<', '>', '\r', '\n' }) < 0)
             {
                 var watcherCmd = $"/c \"timeout /t 2 /nobreak >nul & :loop & tasklist /fi \"PID eq {installerProcess.Id}\" 2>nul | find \"{installerProcess.Id}\" >nul && (timeout /t 1 /nobreak >nul & goto loop) & timeout /t 1 /nobreak >nul & start \"\" \"{appExePath}\"\"";
                 try
@@ -558,11 +582,13 @@ public partial class App : Application
         catch (Exception ex)
         {
             Log(ex);
-            try { Process.Start(new ProcessStartInfo(installerPath) { UseShellExecute = true }); } catch { }
+            _tray.ShowBalloon("Update failed", "Could not start the installer. Opening release page in browser…", warning: true);
+            if (UpdateChecker.IsAllowedReleaseUrl(update.ReleaseUrl)) OpenShell(update.ReleaseUrl);
         }
     }
 
     private static readonly object LogGate = new();
+    private const long MaxLogBytes = 1024 * 1024; // 1 MB rotation cap
 
     internal static void Log(Exception? ex)
     {
@@ -571,12 +597,19 @@ public partial class App : Application
         {
             var folder = PackageInfo.DataFolder;
             Directory.CreateDirectory(folder);
+            var logPath = Path.Combine(folder, "error.log");
             lock (LogGate)
             {
-                File.AppendAllText(Path.Combine(folder, "error.log"), $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss}] {ex}\n\n");
+                if (File.Exists(logPath) && new FileInfo(logPath).Length >= MaxLogBytes)
+                {
+                    var archive = Path.Combine(folder, "error.log.1");
+                    File.Move(logPath, archive, overwrite: true);
+                }
+                File.AppendAllText(logPath, $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss}] {ex}\n\n");
             }
         }
         catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -585,16 +618,20 @@ public partial class App : Application
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         _cleanupTimer?.Stop();
+        WipeExpiredSecretFromClipboard(force: true);
+        _shutdownCts.Cancel();
+        try { _ocrQueue.Wait(TimeSpan.FromSeconds(2)); } catch { /* cancelled or timed out */ }
         _pasteStack?.Dispose();
         _hotkeys?.Dispose();
         _monitor?.Dispose();
         _tray?.Dispose();
         _palette?.CloseForRecycle();
         _svc?.Dispose();
-        try { _mutex?.ReleaseMutex(); } catch (ApplicationException) { }
-        _mutex?.Dispose();
         _showWindowWaitHandle?.Unregister(null);
         _showWindowEvent?.Dispose();
+        _shutdownCts.Dispose();
+        try { _mutex?.ReleaseMutex(); } catch (ApplicationException) { }
+        _mutex?.Dispose();
         base.OnExit(e);
     }
 }

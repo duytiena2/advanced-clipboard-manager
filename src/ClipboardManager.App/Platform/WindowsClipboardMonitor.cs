@@ -59,6 +59,7 @@ internal sealed class WindowsClipboardMonitor : IClipboardMonitor
     {
         if (msg != NativeMethods.WM_CLIPBOARDUPDATE) return false;
 
+        if (ClipboardSelfWrite.IsWriting) return true;
         uint seq = NativeMethods.GetClipboardSequenceNumber();
         if (seq == _lastHandledSequence || seq == ClipboardSelfWrite.LastSequence) return true;
         _lastHandledSequence = seq;
@@ -75,6 +76,7 @@ internal sealed class WindowsClipboardMonitor : IClipboardMonitor
     private async Task ReadAsync(string? source, uint seq)
     {
         await Task.Delay(40);
+        if (ClipboardSelfWrite.IsWriting || seq == ClipboardSelfWrite.LastSequence) return;
         if (NativeMethods.GetClipboardSequenceNumber() != seq) return; // superseded by a newer copy
 
         IDataObject? data = null;
@@ -89,7 +91,7 @@ internal sealed class WindowsClipboardMonitor : IClipboardMonitor
         try
         {
             if (IsOptedOut(data)) return;
-            var captured = Extract(data, source);
+            var captured = Extract(data, source, seq);
             if (captured is null) return;
             if (captured.ImagePng is null && captured.Text is null && captured.Files is null) return;
             ContentCaptured?.Invoke(this, captured);
@@ -99,17 +101,24 @@ internal sealed class WindowsClipboardMonitor : IClipboardMonitor
         catch (OutOfMemoryException) { /* giant image */ }
     }
 
-    private static bool IsOptedOut(IDataObject data)
+    internal static bool IsOptedOut(IDataObject data)
     {
         foreach (var f in OptOutFormats)
         {
             if (data.GetDataPresent(f)) return true;
         }
-        // CanIncludeInClipboardHistory = DWORD 0 means "do not keep in history".
-        if (data.GetDataPresent("CanIncludeInClipboardHistory") && data.GetData("CanIncludeInClipboardHistory") is MemoryStream ms)
+        // CanIncludeInClipboardHistory = 0 (4-byte DWORD or 1-byte flag) means "do not keep in history".
+        if (data.GetDataPresent("CanIncludeInClipboardHistory"))
         {
-            var buf = ms.ToArray();
-            if (buf.Length >= 4 && BitConverter.ToInt32(buf, 0) == 0) return true;
+            var raw = data.GetData("CanIncludeInClipboardHistory");
+            byte[]? buf = raw switch
+            {
+                MemoryStream ms => ms.ToArray(),
+                byte[] arr => arr,
+                _ => null,
+            };
+            if (buf is { Length: >= 4 } && BitConverter.ToInt32(buf, 0) == 0) return true;
+            if (buf is { Length: >= 1 and < 4 } && buf[0] == 0) return true;
         }
         return false;
     }
@@ -126,7 +135,7 @@ internal sealed class WindowsClipboardMonitor : IClipboardMonitor
         catch (OutOfMemoryException) { return null; }
     }
 
-    private static CapturedContent? Extract(IDataObject data, string? source)
+    private static CapturedContent? Extract(IDataObject data, string? source, uint expectedSeq)
     {
         // Priority: files → text → image (apps like Excel put both text and a picture; text is more useful).
         if (data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
@@ -138,10 +147,33 @@ internal sealed class WindowsClipboardMonitor : IClipboardMonitor
         if (text is not null)
             return new CapturedContent { Text = text, SourceApplication = source, Html = TryGetString(data, DataFormats.Html), Rtf = TryGetString(data, DataFormats.Rtf) };
 
-        if (WpfClipboard.ContainsImage())
+        // Extract image directly from the verified IDataObject snapshot first to avoid TOCTOU with opt-out formats.
+        if (data.GetDataPresent("PNG") && data.GetData("PNG") is MemoryStream pngStream && pngStream.Length > 0)
         {
-            var bmp = WpfClipboard.GetImage();
-            if (bmp is null) return null;
+            var pngBytes = pngStream.ToArray();
+            int w = 0, h = 0;
+            if (pngBytes.Length >= 24 && pngBytes[0] == 0x89 && pngBytes[1] == 0x50 && pngBytes[2] == 0x4E && pngBytes[3] == 0x47)
+            {
+                w = (pngBytes[16] << 24) | (pngBytes[17] << 16) | (pngBytes[18] << 8) | pngBytes[19];
+                h = (pngBytes[20] << 24) | (pngBytes[21] << 16) | (pngBytes[22] << 8) | pngBytes[23];
+            }
+            return CapturedContent.FromImage(pngBytes, w, h, source);
+        }
+
+        BitmapSource? bmp = null;
+        if (data.GetDataPresent(DataFormats.Bitmap) && data.GetData(DataFormats.Bitmap) is BitmapSource bs)
+        {
+            bmp = bs;
+        }
+        else if (NativeMethods.GetClipboardSequenceNumber() == expectedSeq && WpfClipboard.ContainsImage())
+        {
+            bmp = WpfClipboard.GetImage();
+            // Abort if clipboard changed while reading (could now be opted-out).
+            if (NativeMethods.GetClipboardSequenceNumber() != expectedSeq) return null;
+        }
+
+        if (bmp is not null)
+        {
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(bmp));
             using var ms = new MemoryStream();
@@ -158,8 +190,16 @@ internal sealed class WindowsClipboardMonitor : IClipboardMonitor
     }
 }
 
-/// <summary>Remembers the clipboard sequence number produced by our own writes so the monitor can skip them.</summary>
+/// <summary>Coordinates self-writes so the monitor skips them even if COM pumps WM_CLIPBOARDUPDATE synchronously.</summary>
 internal static class ClipboardSelfWrite
 {
-    public static uint LastSequence;
+    private static int _writing;
+    public static volatile uint LastSequence;
+    public static bool IsWriting => System.Threading.Volatile.Read(ref _writing) > 0;
+    public static void Begin() => System.Threading.Interlocked.Increment(ref _writing);
+    public static void End(uint seq)
+    {
+        LastSequence = seq;
+        System.Threading.Interlocked.Decrement(ref _writing);
+    }
 }

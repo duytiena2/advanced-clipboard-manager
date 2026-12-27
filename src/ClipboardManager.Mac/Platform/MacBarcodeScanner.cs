@@ -67,6 +67,8 @@ public sealed class MacBarcodeScanner : IBarcodeScanner
         var results = new List<string>();
         var pool = MacNative.objc_autoreleasePoolPush();
         GCHandle handle = default;
+        IntPtr request = IntPtr.Zero;
+        IntPtr imageHandler = IntPtr.Zero;
         try
         {
             var clsNSData = MacNative.objc_getClass("NSData");
@@ -93,7 +95,7 @@ public sealed class MacBarcodeScanner : IBarcodeScanner
             var selAlloc = MacNative.sel_registerName("alloc");
             var selInit = MacNative.sel_registerName("init");
             var reqAlloc = MacNative.objc_msgSend(clsVNDetectBarcodesRequest, selAlloc);
-            var request = MacNative.objc_msgSend(reqAlloc, selInit);
+            request = MacNative.objc_msgSend(reqAlloc, selInit);
             if (request == IntPtr.Zero) return results;
 
             var selArrayWithObject = MacNative.sel_registerName("arrayWithObject:");
@@ -101,14 +103,14 @@ public sealed class MacBarcodeScanner : IBarcodeScanner
 
             var selInitWithData = MacNative.sel_registerName("initWithData:options:");
             var handlerAlloc = MacNative.objc_msgSend(clsVNImageRequestHandler, selAlloc);
-            var imageHandler = MacNative.objc_msgSend(handlerAlloc, selInitWithData, nsData, emptyOptions);
+            imageHandler = MacNative.objc_msgSend(handlerAlloc, selInitWithData, nsData, emptyOptions);
             if (imageHandler == IntPtr.Zero) return results;
 
             cancellationToken.ThrowIfCancellationRequested();
 
             var selPerform = MacNative.sel_registerName("performRequests:error:");
-            IntPtr error;
-            bool ok = MacNative.objc_msgSend_bool_ptr_outptr(imageHandler, selPerform, requestsArray, out error);
+            IntPtr error = IntPtr.Zero;
+            bool ok = MacNative.objc_msgSend_bool_ptr_refptr(imageHandler, selPerform, requestsArray, ref error);
             if (!ok) return results;
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -151,6 +153,9 @@ public sealed class MacBarcodeScanner : IBarcodeScanner
         }
         finally
         {
+            var selRelease = MacNative.sel_registerName("release");
+            if (imageHandler != IntPtr.Zero) MacNative.objc_msgSend_void(imageHandler, selRelease);
+            if (request != IntPtr.Zero) MacNative.objc_msgSend_void(request, selRelease);
             if (handle.IsAllocated) handle.Free();
             MacNative.objc_autoreleasePoolPop(pool);
         }

@@ -44,7 +44,8 @@ internal sealed class WindowsClipboardWriter : IClipboardWriter
 
         if (payload.IsSensitive)
         {
-            // Keep secrets out of Windows' own clipboard history and cloud clipboard.
+            // Keep secrets out of Windows' own clipboard history, cloud clipboard, and other clipboard monitors.
+            data.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(BitConverter.GetBytes(1)));
             data.SetData("CanIncludeInClipboardHistory", new MemoryStream(BitConverter.GetBytes(0)));
             data.SetData("CanUploadToCloudClipboard", new MemoryStream(BitConverter.GetBytes(0)));
         }
@@ -62,15 +63,22 @@ internal sealed class WindowsClipboardWriter : IClipboardWriter
     {
         for (int attempt = 0; ; attempt++)
         {
+            ClipboardSelfWrite.Begin();
+            uint seq = ClipboardSelfWrite.LastSequence;
             try
             {
                 WpfClipboard.SetDataObject(data, copy: true);
-                ClipboardSelfWrite.LastSequence = NativeMethods.GetClipboardSequenceNumber();
+                seq = NativeMethods.GetClipboardSequenceNumber();
                 return;
             }
-            catch (COMException) when (attempt < 5)
+            catch (COMException) when (attempt < 4)
             {
-                Thread.Sleep(40 * (attempt + 1)); // another app holds the clipboard open
+                // Keep retry sleep short so a WH_KEYBOARD_LL hook on the UI thread is never timed out by Windows.
+                Thread.Sleep(15 + 10 * attempt);
+            }
+            finally
+            {
+                ClipboardSelfWrite.End(seq);
             }
         }
     }

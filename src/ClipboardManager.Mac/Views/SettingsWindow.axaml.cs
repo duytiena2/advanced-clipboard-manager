@@ -41,9 +41,10 @@ public partial class SettingsWindow : Window
         HotkeyBox.Text = s.QuickPasteHotkey;
         CaptureBox.IsChecked = s.CaptureEnabled;
         StartupBox.IsChecked = MacStartupRegistration.IsEnabled();
+        AutoUpdateBox.IsChecked = s.CheckForUpdatesAutomatically;
 
         // Privacy
-        EncryptBox.IsChecked = s.EncryptDatabase;
+        EncryptBox.IsChecked = _svc?.IsEncrypted ?? s.EncryptDatabase;
         DetectSensitiveBox.IsChecked = s.DetectSensitive;
         OcrBox.IsChecked = s.OcrEnabled;
 
@@ -99,10 +100,27 @@ public partial class SettingsWindow : Window
             LocalizationService.SetLanguage(s.Language);
         }
 
+        // Encryption toggle must rewrite the live DB & images in place, not just flip settings.json.
+        bool wantEncrypt = EncryptBox.IsChecked == true;
+        if (wantEncrypt != _svc.IsEncrypted)
+        {
+            try
+            {
+                _svc.SetEncryption(wantEncrypt);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Settings] Encryption change failed: {ex.Message}");
+                EncryptBox.IsChecked = _svc.IsEncrypted;
+                return;
+            }
+        }
+
         // Hotkey & flags
         s.QuickPasteHotkey = string.IsNullOrWhiteSpace(HotkeyBox.Text) ? "Cmd+Shift+V" : HotkeyBox.Text.Trim();
         s.CaptureEnabled = CaptureBox.IsChecked == true;
-        s.EncryptDatabase = EncryptBox.IsChecked == true;
+        s.CheckForUpdatesAutomatically = AutoUpdateBox.IsChecked == true;
+        s.EncryptDatabase = _svc.IsEncrypted;
         s.DetectSensitive = DetectSensitiveBox.IsChecked == true;
         s.OcrEnabled = OcrBox.IsChecked == true;
 
@@ -111,13 +129,13 @@ public partial class SettingsWindow : Window
         // Excluded apps
         s.ExcludedApplications = _excludedApps.ToList();
 
-        // Retention
-        var ret = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        if (int.TryParse(RetText.Text, out int rt)) ret[nameof(ContentKind.Text)] = rt;
-        if (int.TryParse(RetCode.Text, out int rc)) ret[nameof(ContentKind.Code)] = rc;
-        if (int.TryParse(RetImage.Text, out int ri)) ret[nameof(ContentKind.Image)] = ri;
-        if (int.TryParse(RetUrl.Text, out int ru)) ret[nameof(ContentKind.Url)] = ru;
-        if (int.TryParse(RetSensitive.Text, out int rs)) ret[nameof(ContentKind.Sensitive)] = rs;
+        // Retention: preserve all existing keys (password, Email, Phone, Number, Files) while updating edited ones.
+        var ret = new Dictionary<string, int>(s.RetentionMinutes ?? AppSettings.DefaultRetention(), StringComparer.OrdinalIgnoreCase);
+        if (int.TryParse(RetText.Text, out int rt) && rt >= 0) ret[nameof(ContentKind.Text)] = rt;
+        if (int.TryParse(RetCode.Text, out int rc) && rc >= 0) ret[nameof(ContentKind.Code)] = rc;
+        if (int.TryParse(RetImage.Text, out int ri) && ri >= 0) ret[nameof(ContentKind.Image)] = ri;
+        if (int.TryParse(RetUrl.Text, out int ru) && ru >= 0) ret[nameof(ContentKind.Url)] = ru;
+        if (int.TryParse(RetSensitive.Text, out int rs) && rs >= 0) ret[nameof(ContentKind.Sensitive)] = rs;
         s.RetentionMinutes = ret;
 
         // Advanced
