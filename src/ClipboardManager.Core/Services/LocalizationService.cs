@@ -165,6 +165,8 @@ public static class LocalizationService
             ["Kind_Files"] = "Files",
             ["Kind_Sensitive"] = "Secrets (keys, tokens)",
             ["Kind_Password"] = "Passwords",
+            ["Kind_Otp"] = "OTP codes (6-digit)",
+            ["Kind_RemoteDesktop"] = "Remote Desktop (UltraViewer, TeamViewer…)",
 
             // Quick Paste Window
             ["QuickPaste_Title"] = "Quick Paste",
@@ -190,6 +192,7 @@ public static class LocalizationService
             ["QuickPaste_ItemsCount"] = "{0} items",
             ["QuickPaste_EmptyTitle"] = "Clipboard history is empty",
             ["QuickPaste_EmptySubtitle"] = "Items you copy will appear here automatically",
+            ["QuickPaste_CannotPinSensitive"] = "Sensitive items cannot be pinned",
 
             // Tray Menu
             ["Tray_QuickPaste"] = "Quick Paste",
@@ -355,6 +358,8 @@ public static class LocalizationService
             ["Kind_Files"] = "Tệp tin",
             ["Kind_Sensitive"] = "Bí mật (khóa, token)",
             ["Kind_Password"] = "Mật khẩu",
+            ["Kind_Otp"] = "Mã OTP (6 chữ số)",
+            ["Kind_RemoteDesktop"] = "Điều khiển từ xa (UltraViewer, TeamViewer…)",
 
             // Quick Paste Window
             ["QuickPaste_Title"] = "Dán nhanh",
@@ -380,6 +385,7 @@ public static class LocalizationService
             ["QuickPaste_ItemsCount"] = "{0} mục",
             ["QuickPaste_EmptyTitle"] = "Lịch sử clipboard đang trống",
             ["QuickPaste_EmptySubtitle"] = "Nội dung bạn sao chép sẽ tự động xuất hiện tại đây",
+            ["QuickPaste_CannotPinSensitive"] = "Không thể ghim mục nhạy cảm",
 
             // Tray Menu
             ["Tray_QuickPaste"] = "Dán nhanh",

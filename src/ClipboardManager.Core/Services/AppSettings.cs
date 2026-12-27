@@ -13,6 +13,8 @@ public sealed class AppSettings
     public int MaxItems { get; set; } = 5000;
     public long MaxImageBytes { get; set; } = 20 * 1024 * 1024;
     public long MaxTextChars { get; set; } = 1_000_000;
+    /// <summary>Maximum total size (bytes) of unpinned history items before oldest items (images first) are evicted. ≤ 0 = unlimited.</summary>
+    public long MaxStorageBytes { get; set; } = 200L * 1024 * 1024;
 
     /// <summary>Last position of the Quick Paste window (null = centered).</summary>
     public double? QuickPasteLeft { get; set; }
@@ -86,14 +88,16 @@ public sealed class AppSettings
     {
         [nameof(ContentKind.Sensitive)] = 5,
         ["password"] = 1,
-        [nameof(ContentKind.Text)] = 60 * 24,          // 1 day
-        [nameof(ContentKind.Code)] = 60 * 24 * 7,      // 7 days
-        [nameof(ContentKind.Url)] = 60 * 24 * 3,       // 3 days
-        [nameof(ContentKind.Email)] = 60 * 24 * 3,
-        [nameof(ContentKind.Phone)] = 60 * 24 * 3,
-        [nameof(ContentKind.Number)] = 60 * 24,
-        [nameof(ContentKind.Image)] = 60,              // 1 hour
-        [nameof(ContentKind.Files)] = 60 * 24,
+        ["otp"] = 2,                                    // 2 minutes (6-digit OTPs)
+        ["remote-desktop"] = 15,                        // 15 minutes (UltraViewer, TeamViewer, AnyDesk)
+        [nameof(ContentKind.Text)] = 60 * 24,           // 1 day
+        [nameof(ContentKind.Code)] = 60 * 24 * 7,       // 7 days
+        [nameof(ContentKind.Url)] = 60 * 24 * 3,        // 3 days
+        [nameof(ContentKind.Email)] = 60 * 24,          // 1 day
+        [nameof(ContentKind.Phone)] = 60 * 24,          // 1 day
+        [nameof(ContentKind.Number)] = 60 * 24,         // 1 day
+        [nameof(ContentKind.Image)] = 60,               // 1 hour
+        [nameof(ContentKind.Files)] = 60 * 24,          // 1 day
     };
 
     private static readonly JsonSerializerOptions JsonOpts = new()

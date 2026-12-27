@@ -34,6 +34,8 @@ public sealed record RemoteCredentials(
     private static readonly Regex AnyDeskRx = new(@"\banydesk\b", Opts | RegexOptions.IgnoreCase, MatchTimeout);
     private static readonly Regex UltraRx = new(@"\bultra(?:viewer)?\b", Opts | RegexOptions.IgnoreCase, MatchTimeout);
     private static readonly Regex NonDigitRx = new(@"\D", Opts, MatchTimeout);
+    // Unlabeled "123 456" / "123-456" is a standard 6-digit 2FA OTP, not a remote desktop ID + password pair.
+    private static readonly Regex SixDigitOtpRx = new(@"^\d{3}[ -]\d{3}$", Opts, MatchTimeout);
 
     /// <summary>
     /// Attempts to parse remote credentials from raw text (chat message, notes, or OCR text).
@@ -46,6 +48,7 @@ public sealed record RemoteCredentials(
         try
         {
             var t = text.Trim();
+            if (SixDigitOtpRx.IsMatch(t)) return false;
 
             bool isTeam = TeamRx.IsMatch(t);
             bool isAnyDesk = AnyDeskRx.IsMatch(t);

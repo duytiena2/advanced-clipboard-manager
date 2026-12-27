@@ -2562,15 +2562,18 @@ public partial class QuickPasteWindow : Window
 
         menu.Items.Add(new Separator());
 
-        // 3. Pin / Unpin
-        var pinItem = new MenuItem
+        // 3. Pin / Unpin (sensitive items cannot be pinned)
+        if (!vm.IsSensitive || vm.Item.IsPinned)
         {
-            Header = vm.Item.IsPinned ? "Unpin item" : "Pin item",
-            InputGestureText = "Ctrl+P",
-            ToolTip = vm.Item.IsPinned ? "Unpin this item (Ctrl+P)" : "Pin this item so it never expires (Ctrl+P)",
-        };
-        pinItem.Click += (_, _) => TogglePinSelected();
-        menu.Items.Add(pinItem);
+            var pinItem = new MenuItem
+            {
+                Header = vm.Item.IsPinned ? "Unpin item" : "Pin item",
+                InputGestureText = "Ctrl+P",
+                ToolTip = vm.Item.IsPinned ? "Unpin this item (Ctrl+P)" : "Pin this item so it never expires (Ctrl+P)",
+            };
+            pinItem.Click += (_, _) => TogglePinSelected();
+            menu.Items.Add(pinItem);
+        }
 
         // 4. Rename
         var renameItem = new MenuItem
@@ -2627,7 +2630,10 @@ public partial class QuickPasteWindow : Window
     private void TogglePinSelected()
     {
         if (ItemsList.SelectedItem is not ItemViewModel vm) return;
-        _svc.TogglePin(vm.Item); // raises HistoryChanged → Reload(keepSelection)
+        if (!_svc.TogglePin(vm.Item))
+        {
+            StatusText.Text = LocalizationService.Get("QuickPaste_CannotPinSensitive");
+        }
     }
 
     private void RenameSelected()

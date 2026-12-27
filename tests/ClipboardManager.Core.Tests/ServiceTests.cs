@@ -158,9 +158,13 @@ public sealed class ServiceTests : IDisposable
         var url = Copy("https://example.org/docs/quickstart");
         Assert.Equal(_clock.Now + TimeSpan.FromDays(3), url.ExpiresAt);
         var email = Copy("hello@example.com");
-        Assert.Equal(_clock.Now + TimeSpan.FromDays(3), email.ExpiresAt);
+        Assert.Equal(_clock.Now + TimeSpan.FromDays(1), email.ExpiresAt);
         var phone = Copy("+84 90 123 4567");
-        Assert.Equal(_clock.Now + TimeSpan.FromDays(3), phone.ExpiresAt);
+        Assert.Equal(_clock.Now + TimeSpan.FromDays(1), phone.ExpiresAt);
+        var otp = Copy("482910");
+        Assert.Equal(_clock.Now + TimeSpan.FromMinutes(2), otp.ExpiresAt);
+        var rdp = Copy("39 850 251 - 4461");
+        Assert.Equal(_clock.Now + TimeSpan.FromMinutes(15), rdp.ExpiresAt);
         var secret = Copy("sk_live_51HxAbCdEfGhIjKlMnOpQrStUv");
         Assert.Equal(_clock.Now + TimeSpan.FromMinutes(5), secret.ExpiresAt);
         _settings.NeverStorePasswords = false;

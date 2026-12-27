@@ -303,4 +303,112 @@ public sealed class SecurityRegressionTests : IDisposable
         Assert.Equal(1L, vals[0]);
         Assert.Equal(3L, vals[1]);
     }
+
+    [Test]
+    public void Sensitive_items_cannot_be_pinned_and_pinned_image_with_secret_ocr_is_unpinned()
+    {
+        var clock = new FakeClock();
+        var svc = NewService(clock: clock);
+        var (_, secret) = svc.Capture(CapturedContent.FromText("sk_live_51HxAbCdEfGhIjKlMnOpQrStUv"));
+        Assert.False(svc.TogglePin(secret!), "sensitive text item must not be pinnable");
+        Assert.False(svc.Get(secret!.Id)!.IsPinned);
+        Assert.Equal(clock.Now + TimeSpan.FromMinutes(5), svc.Get(secret.Id)!.ExpiresAt);
+
+        // If a screenshot was pinned before OCR ran, discovering a secret inside it must unpin it and apply short expiry.
+        var (_, img) = svc.Capture(CapturedContent.FromImage(new byte[] { 1, 2, 3, 4 }, 100, 100));
+        Assert.True(svc.TogglePin(img!));
+        Assert.True(svc.Get(img!.Id)!.IsPinned);
+        Assert.Null(svc.Get(img.Id)!.ExpiresAt);
+
+        Assert.False(svc.AttachOcrText(img, "API KEY: sk_live_51HxAbCdEfGhIjKlMnOpQrStUv"));
+        var reloaded = svc.Get(img.Id)!;
+        Assert.True(reloaded.IsSensitive);
+        Assert.False(reloaded.IsPinned, "OCR-detected sensitive image must be unpinned");
+        Assert.Equal(clock.Now + TimeSpan.FromMinutes(5), reloaded.ExpiresAt);
+    }
+
+    [Test]
+    public void Tokenized_urls_and_payment_cards_are_classified_as_sensitive()
+    {
+        var clock = new FakeClock();
+        var svc = NewService(clock: clock);
+
+        // Signed S3 URL, OAuth fragment token, and magic reset link -> Sensitive (5 min)
+        var (_, s3) = svc.Capture(CapturedContent.FromText("https://bucket.s3.amazonaws.com/doc.pdf?X-Amz-Signature=9f8e7d6c5b4a3210fedcba9876543210"));
+        var (_, oauth) = svc.Capture(CapturedContent.FromText("https://app.example.com/cb#access_token=ya29_a0AfH6SMBxYz123456"));
+        var (_, magic) = svc.Capture(CapturedContent.FromText("https://app.example.com/reset?reset_token=abcdef1234567890"));
+        Assert.True(s3!.IsSensitive && s3.Subtype == "token-url");
+        Assert.True(oauth!.IsSensitive && oauth.Subtype == "token-url");
+        Assert.True(magic!.IsSensitive && magic.Subtype == "token-url");
+        Assert.Equal(clock.Now + TimeSpan.FromMinutes(5), s3.ExpiresAt);
+
+        // Normal URLs with benign short params must NOT trigger token-url
+        var (_, normalUrl) = svc.Capture(CapturedContent.FromText("https://example.com/items?id=42&code=VN&page=2"));
+        Assert.False(normalUrl!.IsSensitive);
+        Assert.Equal(ContentKind.Url, normalUrl.Kind);
+
+        // Valid Luhn Visa card -> Sensitive payment-card (5 min, masked)
+        var (_, card) = svc.Capture(CapturedContent.FromText("4532 0151 1283 0366"));
+        Assert.True(card!.IsSensitive && card.Subtype == "payment-card");
+        Assert.Equal(clock.Now + TimeSpan.FromMinutes(5), card.ExpiresAt);
+
+        // Invalid Luhn or phone number must NOT trigger payment-card
+        var (_, badLuhn) = svc.Capture(CapturedContent.FromText("4532 0151 1283 0367"));
+        Assert.False(badLuhn!.IsSensitive);
+        var (_, phone) = svc.Capture(CapturedContent.FromText("+84 90 123 4567"));
+        Assert.False(phone!.IsSensitive);
+    }
+
+    [Test]
+    public void Otp_and_remote_desktop_use_short_retention()
+    {
+        var clock = new FakeClock();
+        var svc = NewService(clock: clock);
+
+        var (_, otp1) = svc.Capture(CapturedContent.FromText("482910"));
+        var (_, otp2) = svc.Capture(CapturedContent.FromText("482 910"));
+        Assert.Equal(ContentKind.Number, otp1!.Kind);
+        Assert.Equal("otp", otp1.Subtype);
+        Assert.Equal(clock.Now + TimeSpan.FromMinutes(2), otp1.ExpiresAt);
+        Assert.Equal("otp", otp2!.Subtype);
+        Assert.Equal(clock.Now + TimeSpan.FromMinutes(2), otp2.ExpiresAt);
+
+        var (_, rdp) = svc.Capture(CapturedContent.FromText("39 850 251 - 4461"));
+        Assert.Equal("ultraviewer", rdp!.Subtype);
+        Assert.Equal(clock.Now + TimeSpan.FromMinutes(15), rdp.ExpiresAt);
+
+        // Non-OTP numbers still keep normal 1-day retention
+        var (_, num) = svc.Capture(CapturedContent.FromText("1,234,567.89"));
+        Assert.Equal("number", num!.Subtype);
+        Assert.Equal(clock.Now + TimeSpan.FromDays(1), num.ExpiresAt);
+    }
+
+    [Test]
+    public void MaxStorageBytes_evicts_oldest_unpinned_images_first_and_keeps_pinned()
+    {
+        var clock = new FakeClock();
+        var svc = NewService(new AppSettings { MaxStorageBytes = 1000 }, clock: clock);
+
+        var (_, pinnedImg) = svc.Capture(CapturedContent.FromImage(Enumerable.Repeat((byte)1, 600).ToArray(), 10, 10));
+        svc.TogglePin(pinnedImg!);
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        var (_, textNote) = svc.Capture(CapturedContent.FromText("important short note"));
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        var (_, oldImg) = svc.Capture(CapturedContent.FromImage(Enumerable.Repeat((byte)2, 600).ToArray(), 10, 10));
+        var oldImgPath = svc.FullBinaryPath(oldImg!)!;
+        Assert.True(File.Exists(oldImgPath));
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        // Adding a second 600-byte unpinned image exceeds 1000 bytes (unpinned total = 600 + 600 + ~20).
+        // Oldest unpinned image must be evicted first, preserving both the pinned image and the text note!
+        var (_, newImg) = svc.Capture(CapturedContent.FromImage(Enumerable.Repeat((byte)3, 600).ToArray(), 10, 10));
+
+        Assert.NotNull(svc.Get(pinnedImg!.Id));
+        Assert.NotNull(svc.Get(textNote!.Id));
+        Assert.Null(svc.Get(oldImg!.Id));
+        Assert.False(File.Exists(oldImgPath), "evicted image binary must be deleted from disk");
+        Assert.NotNull(svc.Get(newImg!.Id));
+    }
 }

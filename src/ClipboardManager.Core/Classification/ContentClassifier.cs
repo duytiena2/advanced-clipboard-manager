@@ -20,6 +20,7 @@ public sealed class ContentClassifier
     private static readonly Regex WwwRx = new(@"^www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/\S*)?$", Opts | RegexOptions.IgnoreCase, MatchTimeout);
     private static readonly Regex EmailRx = new(@"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$", Opts, MatchTimeout);
     private static readonly Regex PhoneRx = new(@"^\+?[0-9][0-9 ().-]{7,18}[0-9]$", Opts, MatchTimeout);
+    private static readonly Regex OtpRx = new(@"^(?:\d{6}|\d{3}[ -]\d{3})$", Opts, MatchTimeout);
     private static readonly Regex NumberRx = new(@"^[-+]?(?:\d{1,3}(?:[,.]\d{3})+|\d+)(?:[.,]\d+)?$", Opts, MatchTimeout);
     private static readonly Regex Ipv4Rx = new(@"^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d{1,5})?$", Opts, MatchTimeout);
     private static readonly Regex SqlRx = new(
@@ -88,6 +89,7 @@ public sealed class ContentClassifier
             if (SafeIsMatch(UrlRx, t) || SafeIsMatch(WwwRx, t)) return new(ContentKind.Url, UrlSubtype(t), 0.98);
             if (SafeIsMatch(EmailRx, t)) return new(ContentKind.Email, "email", 0.97);
             if (SafeIsMatch(Ipv4Rx, t)) return new(ContentKind.Text, "ip", 0.95);
+            if (SafeIsMatch(OtpRx, t)) return new(ContentKind.Number, "otp", 0.90);
             if (SafeIsMatch(NumberRx, t)) return new(ContentKind.Number, "number", 0.95);
             if (SafeIsMatch(PhoneRx, t) && t.Count(char.IsDigit) >= 9) return new(ContentKind.Phone, "phone", 0.85);
         }
@@ -295,7 +297,7 @@ public sealed class ContentClassifier
             },
             ContentKind.Email => "Email",
             ContentKind.Phone => "Phone",
-            ContentKind.Number => "Number",
+            ContentKind.Number => subtype.Equals("otp", StringComparison.OrdinalIgnoreCase) ? "OTP Code" : "Number",
             ContentKind.Files => subtype.Equals("file", StringComparison.OrdinalIgnoreCase) ? "File" : "Files",
             ContentKind.Snippet => subtype.Equals("template", StringComparison.OrdinalIgnoreCase) ? "Template" : "Snippet",
             ContentKind.Sensitive => subtype.ToLowerInvariant() switch
@@ -303,10 +305,12 @@ public sealed class ContentClassifier
                 "api-key" => "API Key",
                 "aws-key" => "AWS Key",
                 "token" => "Token",
+                "token-url" => "Signed / Token URL",
                 "jwt" => "JWT",
                 "private-key" => "Private Key",
                 "auth-header" => "Auth Header",
                 "connection-string" => "Connection String",
+                "payment-card" => "Payment Card",
                 "password" => "Password",
                 _ => "Sensitive",
             },

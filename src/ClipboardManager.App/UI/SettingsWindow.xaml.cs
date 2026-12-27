@@ -58,12 +58,19 @@ public partial class SettingsWindow : Window
         (nameof(ContentKind.Number), "Numbers"),
         (nameof(ContentKind.Image), "Images"),
         (nameof(ContentKind.Files), "Files"),
+        ("remote-desktop", "Remote Desktop (UltraViewer, TeamViewer…)"),
+        ("otp", "OTP codes (6-digit)"),
         (nameof(ContentKind.Sensitive), "Secrets (keys, tokens)"),
         ("password", "Passwords"),
     };
 
-    private static string GetKindLocKey(string key) =>
-        key.Equals("password", StringComparison.OrdinalIgnoreCase) ? "Kind_Password" : $"Kind_{key}";
+    private static string GetKindLocKey(string key) => key.ToLowerInvariant() switch
+    {
+        "password" => "Kind_Password",
+        "otp" => "Kind_Otp",
+        "remote-desktop" => "Kind_RemoteDesktop",
+        _ => $"Kind_{key}",
+    };
 
     internal SettingsWindow(ClipboardService svc, string settingsPath, string? ocrLanguage)
     {

@@ -532,8 +532,8 @@ public sealed class ClipboardRepository : IDisposable
 
     public void SetPinned(long id, bool pinned)
     {
-        // Pinned items never expire (unless the user later unpins them; expiry is then recomputed by the caller).
-        if (pinned) _db.Execute("UPDATE clipboard_items SET is_pinned = 1, expires_at = NULL WHERE id = ?;", id);
+        // Pinned items never expire (unless later unpinned), but sensitive items can never be pinned.
+        if (pinned) _db.Execute("UPDATE clipboard_items SET is_pinned = 1, expires_at = NULL WHERE id = ? AND is_sensitive = 0;", id);
         else _db.Execute("UPDATE clipboard_items SET is_pinned = 0 WHERE id = ?;", id);
     }
 
@@ -581,6 +581,45 @@ public sealed class ClipboardRepository : IDisposable
             maxItems);
     }
 
+    /// <summary>
+    /// Evicts oldest unpinned history items (images first, then other types) until total unpinned size is within <paramref name="maxBytes"/>.
+    /// Never evicts pinned items, snippets, or <paramref name="keepId"/>.
+    /// </summary>
+    public List<string> EnforceMaxStorageBytes(long maxBytes, long? keepId = null)
+    {
+        if (maxBytes <= 0) return new();
+        bool hadSensitive = false;
+        var removedPaths = _db.InTransaction(() =>
+        {
+            long total = _db.Scalar(
+                "SELECT COALESCE(SUM(size_bytes), 0) FROM clipboard_items WHERE is_pinned = 0 AND content_type <> 'Snippet';",
+                r => r.GetInt64(0));
+            if (total <= maxBytes) return new List<string>();
+
+            var candidates = _db.Query(
+                @"SELECT id, size_bytes, binary_path, is_sensitive
+                  FROM clipboard_items
+                  WHERE is_pinned = 0 AND content_type <> 'Snippet' AND (? IS NULL OR id <> ?)
+                  ORDER BY CASE WHEN content_type = 'Image' THEN 0 ELSE 1 END, last_copied_at ASC;",
+                r => (Id: r.GetInt64(0), Size: r.GetInt64(1), Path: r.GetStringOrNull(2), Sensitive: r.GetBool(3)),
+                (object?)keepId, (object?)keepId);
+
+            var paths = new List<string>();
+            foreach (var c in candidates)
+            {
+                if (total <= maxBytes) break;
+                hadSensitive |= c.Sensitive;
+                _db.Execute("DELETE FROM clipboard_items WHERE id = ?;", c.Id);
+                if (FullTextEnabled) _db.Execute($"DELETE FROM {Fts} WHERE rowid = ?;", c.Id);
+                if (c.Path is not null) paths.Add(c.Path);
+                total -= Math.Max(0, c.Size);
+            }
+            return paths;
+        });
+        if (hadSensitive) CheckpointWal();
+        return removedPaths;
+    }
+
     /// <summary>Replaces an item's title/text/subtype (snippet edits) and re-indexes it.</summary>
     public void UpdateContent(ClipboardItem item)
     {
@@ -597,17 +636,17 @@ public sealed class ClipboardRepository : IDisposable
         });
     }
 
-    /// <summary>Marks an image as sensitive (e.g. OCR detected a secret inside the screenshot), clears OCR text, and updates expiry.</summary>
+    /// <summary>Marks an image as sensitive (e.g. OCR detected a secret inside the screenshot), unpins it, clears OCR text, and sets short expiry.</summary>
     public void MarkImageSensitive(ClipboardItem item, DateTimeOffset? expiresAt)
     {
         _db.InTransaction(() =>
         {
-            var effectiveExpiry = item.IsPinned ? null : expiresAt;
-            if (_db.Execute("UPDATE clipboard_items SET is_sensitive = 1, ocr_text = ?, expires_at = ? WHERE id = ?;",
-                Protect(""), (object?)effectiveExpiry, item.Id) == 0) return 0;
+            if (_db.Execute("UPDATE clipboard_items SET is_sensitive = 1, is_pinned = 0, ocr_text = ?, expires_at = ? WHERE id = ?;",
+                Protect(""), (object?)expiresAt, item.Id) == 0) return 0;
             item.IsSensitive = true;
+            item.IsPinned = false;
             item.OcrText = "";
-            item.ExpiresAt = effectiveExpiry;
+            item.ExpiresAt = expiresAt;
             if (FullTextEnabled) _db.Execute($"DELETE FROM {Fts} WHERE rowid = ?;", item.Id);
             return 0;
         });

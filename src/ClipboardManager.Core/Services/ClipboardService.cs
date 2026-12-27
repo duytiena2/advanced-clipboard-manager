@@ -239,6 +239,7 @@ public sealed class ClipboardService : IDisposable
 
         var (stored, isNew) = _repo.AddOrTouch(item, rich);
         if (isNew) _repo.EnforceMaxItems(Settings.MaxItems).ForEach(DeleteBinary);
+        _repo.EnforceMaxStorageBytes(Settings.MaxStorageBytes, keepId: stored.Id).ForEach(DeleteBinary);
         ItemCaptured?.Invoke(this, stored);
         HistoryChanged?.Invoke(this, EventArgs.Empty);
         return (isNew ? CaptureOutcome.Stored : CaptureOutcome.Duplicate, stored);
@@ -331,8 +332,10 @@ public sealed class ClipboardService : IDisposable
         }
     }
 
-    public void TogglePin(ClipboardItem item)
+    /// <summary>Toggles pinned state. Sensitive items cannot be pinned so secrets never live forever.</summary>
+    public bool TogglePin(ClipboardItem item)
     {
+        if (!item.IsPinned && item.IsSensitive) return false;
         item.IsPinned = !item.IsPinned;
         _repo.SetPinned(item.Id, item.IsPinned);
         if (!item.IsPinned)
@@ -342,6 +345,7 @@ public sealed class ClipboardService : IDisposable
         }
         else item.ExpiresAt = null;
         HistoryChanged?.Invoke(this, EventArgs.Empty);
+        return true;
     }
 
     public void MarkUsed(ClipboardItem item)
@@ -369,7 +373,7 @@ public sealed class ClipboardService : IDisposable
                                            clean.Split('\n').Any(l => SensitiveDataDetector.Detect(l) is not null));
         if (secret)
         {
-            var sensitiveExpiry = Expiration.ExpiresAt(new ClipboardItem { Kind = ContentKind.Sensitive, Subtype = "token", IsPinned = item.IsPinned }, _clock.Now);
+            var sensitiveExpiry = Expiration.ExpiresAt(new ClipboardItem { Kind = ContentKind.Sensitive, Subtype = "token", IsPinned = false }, _clock.Now);
             _repo.MarkImageSensitive(item, sensitiveExpiry);
             HistoryChanged?.Invoke(this, EventArgs.Empty);
             return false;
