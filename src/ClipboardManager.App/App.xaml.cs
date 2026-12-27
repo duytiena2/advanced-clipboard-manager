@@ -32,6 +32,7 @@ public partial class App : Application
     private TrayIcon? _tray;
     private QuickPasteWindow? _palette;
     private DispatcherTimer? _cleanupTimer;
+    private DispatcherTimer? _secretWipeTimer;
     private PasteStackController? _pasteStack;
 
     // Most recent sensitive capture/paste: when it expires we also wipe it from the OS clipboard if it is still there.
@@ -113,6 +114,7 @@ public partial class App : Application
 
         _tray = new TrayIcon(settings.QuickPasteHotkey, paused: !settings.CaptureEnabled, startWithWindows: SafeIsStartupEnabled());
         _tray.OpenRequested += () => Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => GetOrCreatePalette().ShowPalette()));
+        _tray.PasswordGeneratorRequested += () => Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => ShowPasswordGenerator(canPaste: false)));
         _tray.PauseToggled += paused =>
         {
             _svc.Settings.CaptureEnabled = !paused;
@@ -247,6 +249,19 @@ public partial class App : Application
             _pendingSecretHash = hash;
             _pendingSecretExpiry = effectiveExpiry;
         }
+        var delay = effectiveExpiry - DateTimeOffset.UtcNow;
+        if (delay < TimeSpan.FromMilliseconds(250)) delay = TimeSpan.FromMilliseconds(250);
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            _secretWipeTimer?.Stop();
+            _secretWipeTimer = new DispatcherTimer { Interval = delay };
+            _secretWipeTimer.Tick += (_, _) =>
+            {
+                _secretWipeTimer?.Stop();
+                WipeExpiredSecretFromClipboard();
+            };
+            _secretWipeTimer.Start();
+        }));
     }
 
     private QuickPasteWindow GetOrCreatePalette()
@@ -268,6 +283,7 @@ public partial class App : Application
         palette.PasteStackRequested += items => _pasteStack?.Start(items);
         palette.StopPasteStackRequested += () => _pasteStack?.Stop("Paste stack stopped.");
         palette.OpenSettingsRequested += ShowSettings;
+        palette.OpenPasswordGeneratorRequested += ShowPasswordGenerator;
         palette.FirstHideRequested += () =>
         {
             if (_svc is not null && !_svc.Settings.CloseTipShown)
@@ -339,6 +355,23 @@ public partial class App : Application
     }
 
     private SettingsWindow? _settingsWindow;
+    private PasswordGeneratorWindow? _passwordGeneratorWindow;
+
+    private void ShowPasswordGenerator(bool canPaste)
+    {
+        if (_svc is null || _writer is null || _paste is null) return;
+        if (_passwordGeneratorWindow is not null)
+        {
+            _passwordGeneratorWindow.Activate();
+            return;
+        }
+
+        _passwordGeneratorWindow = new PasswordGeneratorWindow(
+            _svc, _writer, _paste, _settingsPath, canPaste, TrackPendingSecret);
+        _passwordGeneratorWindow.Closed += (_, _) => _passwordGeneratorWindow = null;
+        _passwordGeneratorWindow.Show();
+        _passwordGeneratorWindow.Activate();
+    }
 
     private void ShowSettings()
     {
@@ -618,6 +651,7 @@ public partial class App : Application
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         _cleanupTimer?.Stop();
+        _secretWipeTimer?.Stop();
         WipeExpiredSecretFromClipboard(force: true);
         _shutdownCts.Cancel();
         try { _ocrQueue.Wait(TimeSpan.FromSeconds(2)); } catch { /* cancelled or timed out */ }

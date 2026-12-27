@@ -15,6 +15,7 @@ internal sealed class TrayIcon : IDisposable
     private readonly WinForms.ToolStripMenuItem _startupItem;
     private readonly WinForms.ToolStripMenuItem _stopStackItem;
     private readonly WinForms.ToolStripMenuItem _openItem;
+    private readonly WinForms.ToolStripMenuItem _passwordGenItem;
     private readonly WinForms.ToolStripMenuItem _clearItem;
     private readonly WinForms.ToolStripMenuItem _folderItem;
     private readonly WinForms.ToolStripMenuItem _settingsWindowItem;
@@ -30,6 +31,7 @@ internal sealed class TrayIcon : IDisposable
     private Action? _updateAction;
 
     public event Action? OpenRequested;
+    public event Action? PasswordGeneratorRequested;
     public event Action<bool>? PauseToggled;
     public event Action? ClearRequested;
     public event Action<bool>? StartupToggled;
@@ -52,6 +54,8 @@ internal sealed class TrayIcon : IDisposable
             ShortcutKeyDisplayString = hotkey
         };
         _openItem.Click += (_, _) => OpenRequested?.Invoke();
+        _passwordGenItem = new WinForms.ToolStripMenuItem("Password generator…");
+        _passwordGenItem.Click += (_, _) => PasswordGeneratorRequested?.Invoke();
         _stopStackItem = new WinForms.ToolStripMenuItem("Stop paste stack") { Visible = false };
         _stopStackItem.Click += (_, _) => StopPasteStackRequested?.Invoke();
         _pauseItem = new WinForms.ToolStripMenuItem("Pause clipboard capture") { CheckOnClick = true, Checked = paused };
@@ -73,7 +77,7 @@ internal sealed class TrayIcon : IDisposable
 
         menu.Items.AddRange(new WinForms.ToolStripItem[]
         {
-            _openItem, _stopStackItem, new WinForms.ToolStripSeparator(),
+            _openItem, _passwordGenItem, _stopStackItem, new WinForms.ToolStripSeparator(),
             _pauseItem, _clearItem, new WinForms.ToolStripSeparator(),
             _settingsWindowItem, _checkUpdateItem, _startupItem, _folderItem, _settingsJsonItem, new WinForms.ToolStripSeparator(),
             _exitItem,
@@ -96,6 +100,7 @@ internal sealed class TrayIcon : IDisposable
     {
         _openItem.Text = LocalizationService.Get("Tray_QuickPaste");
         _openItem.ShortcutKeyDisplayString = _hotkey;
+        _passwordGenItem.Text = LocalizationService.Get("Tray_PasswordGenerator");
         _stopStackItem.Text = LocalizationService.Get("Tray_StopPasteStack");
         _pauseItem.Text = LocalizationService.Get("Tray_PauseCapture");
         _clearItem.Text = LocalizationService.Get("Tray_ClearHistory");

@@ -172,4 +172,62 @@ public sealed class LocalizationTests
 
         LocalizationService.SetLanguage("en");
     }
+
+    [Test]
+    public void PasswordGenerator_Keys_Localized_In_All_10_Languages()
+    {
+        string[] keysToCheck =
+        {
+            "Tray_PasswordGenerator",
+            "QuickPaste_PasswordGenTooltip",
+            "PassGen_Title",
+            "PassGen_Subtitle",
+            "PassGen_ModeRandom",
+            "PassGen_ModePassphrase",
+            "PassGen_Length",
+            "PassGen_Uppercase",
+            "PassGen_Lowercase",
+            "PassGen_Digits",
+            "PassGen_Symbols",
+            "PassGen_ExcludeAmbiguous",
+            "PassGen_WordCount",
+            "PassGen_Separator",
+            "PassGen_SepHyphen",
+            "PassGen_SepSpace",
+            "PassGen_SepPeriod",
+            "PassGen_SepUnderscore",
+            "PassGen_SepNone",
+            "PassGen_Capitalize",
+            "PassGen_IncludeNumber",
+            "PassGen_AutoClear",
+            "PassGen_AutoClearOff",
+            "PassGen_AutoClearSec",
+            "PassGen_Regenerate",
+            "PassGen_Copy",
+            "PassGen_Paste",
+            "PassGen_Copied",
+            "PassGen_CopiedAutoClear",
+            "PassGen_ToggleMask",
+            "PassGen_Strength_Weak",
+            "PassGen_Strength_Fair",
+            "PassGen_Strength_Good",
+            "PassGen_Strength_Strong",
+            "PassGen_Strength_VeryStrong",
+            "PassGen_Entropy",
+            "PassGen_SecurityNotice",
+            "PassGen_ShortcutHelp",
+        };
+
+        foreach (var lang in LocalizationService.SupportedLanguages)
+        {
+            LocalizationService.SetLanguage(lang.Code);
+            foreach (var key in keysToCheck)
+            {
+                var val = LocalizationService.Get(key);
+                Assert.True(!string.IsNullOrWhiteSpace(val) && val != key, $"Missing or untranslated key '{key}' in language '{lang.Code}'");
+            }
+        }
+
+        LocalizationService.SetLanguage("en");
+    }
 }

@@ -289,8 +289,18 @@ public sealed class ClipboardService : IDisposable
     {
         if (item.Kind == ContentKind.Snippet)
         {
-            template ??= new TemplateContext { Now = _clock.Now.ToLocalTime().DateTime, Clipboard = LatestHistoryText };
-            return new ClipboardPayload { Text = TemplateEngine.Expand(item.TextContent ?? "", template) };
+            var raw = item.TextContent ?? "";
+            template ??= new TemplateContext
+            {
+                Now = _clock.Now.ToLocalTime().DateTime,
+                Clipboard = LatestHistoryText,
+                PasswordOptions = Settings.PasswordGenerator,
+            };
+            return new ClipboardPayload
+            {
+                Text = TemplateEngine.Expand(raw, template),
+                IsSensitive = item.IsSensitive || TemplateEngine.ContainsSecretVariable(raw),
+            };
         }
         if (plainText)
         {

@@ -114,6 +114,9 @@ public partial class SnippetDialog : Window
             "{date:dd/MM/yyyy}" => DateTime.Now.ToString("dd/MM/yyyy"),
             "{clipboard}" => LocalizationService.Get("Snippet_SampleClipboard"),
             "{uuid}" => Guid.NewGuid().ToString()[..8] + "…",
+            "{password}" => PasswordGenerator.GenerateRandom(new PasswordGeneratorOptions { Length = 16 }),
+            "{password:20}" => PasswordGenerator.GenerateRandom(new PasswordGeneratorOptions { Length = 20 }),
+            "{passphrase}" => PasswordGenerator.GeneratePassphrase(new PasswordGeneratorOptions { WordCount = 4 }),
             _ => TemplateEngine.Expand(variable)
         };
     }
@@ -127,6 +130,7 @@ public partial class SnippetDialog : Window
             {
                 var preview = TemplateEngine.Expand(text, new TemplateContext
                 {
+                    PasswordOptions = _svc.Settings.PasswordGenerator,
                     Clipboard = () =>
                     {
                         try

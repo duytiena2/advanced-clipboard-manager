@@ -35,8 +35,10 @@ public partial class MainWindow : Window
     private readonly HashSet<long> _revealedIds = new();
     private Task _ocrQueue = Task.CompletedTask;
     private readonly DispatcherTimer _cleanupTimer;
+    private DispatcherTimer? _secretWipeTimer;
     private readonly string _settingsPath;
     private SettingsWindow? _settingsWindow;
+    private PasswordGeneratorWindow? _passwordGeneratorWindow;
 
     private string? _pendingSecretHash;
     private DateTimeOffset? _pendingSecretExpiry;
@@ -85,6 +87,7 @@ public partial class MainWindow : Window
         SearchBox.KeyUp += OnSearchKeyUp;
         ItemsList.SelectionChanged += (_, _) => UpdatePreview();
         ItemsList.DoubleTapped += (_, _) => PasteSelected(plainTextOnly: false);
+        PasswordGenButton.Click += (_, _) => ShowPasswordGenerator(canPaste: true);
         KeyDown += OnWindowKeyDown;
 
         RefreshList();
@@ -133,6 +136,36 @@ public partial class MainWindow : Window
             _pendingSecretHash = hash;
             _pendingSecretExpiry = effectiveExpiry;
         }
+        var delay = effectiveExpiry - DateTimeOffset.UtcNow;
+        if (delay < TimeSpan.FromMilliseconds(250)) delay = TimeSpan.FromMilliseconds(250);
+        Dispatcher.UIThread.Post(() =>
+        {
+            _secretWipeTimer?.Stop();
+            _secretWipeTimer = new DispatcherTimer { Interval = delay };
+            _secretWipeTimer.Tick += (_, _) =>
+            {
+                _secretWipeTimer?.Stop();
+                WipeExpiredSecretFromPasteboard(force: false);
+            };
+            _secretWipeTimer.Start();
+        });
+    }
+
+    public void ShowPasswordGenerator(bool canPaste = false)
+    {
+        if (_svc is null) return;
+        if (_passwordGeneratorWindow is not null)
+        {
+            _passwordGeneratorWindow.Activate();
+            return;
+        }
+
+        if (IsVisible) HideAndLockSecrets();
+        _passwordGeneratorWindow = new PasswordGeneratorWindow(
+            _svc, _writer, _paste, _settingsPath, canPaste, TrackPendingSecret);
+        _passwordGeneratorWindow.Closed += (_, _) => _passwordGeneratorWindow = null;
+        _passwordGeneratorWindow.Show();
+        _passwordGeneratorWindow.Activate();
     }
 
     public void ShowSettings()
@@ -406,7 +439,14 @@ public partial class MainWindow : Window
             {
                 _writer.Write(payload);
                 if (payload.IsSensitive && _svc is not null && !string.IsNullOrEmpty(payload.Text))
-                    TrackPendingSecret(_svc.HashText(payload.Text), item.ExpiresAt);
+                {
+                    var expiry = item.ExpiresAt;
+                    if (expiry is null && item.Kind == ContentKind.Snippet && _svc.Settings.PasswordGenerator.AutoClearSeconds > 0)
+                    {
+                        expiry = DateTimeOffset.UtcNow.AddSeconds(_svc.Settings.PasswordGenerator.AutoClearSeconds);
+                    }
+                    TrackPendingSecret(_svc.HashText(payload.Text), expiry);
+                }
                 _svc?.MarkUsed(item);
                 HideAndLockSecrets();
                 _paste.PasteIntoPreviousWindow();
@@ -638,6 +678,11 @@ public partial class MainWindow : Window
             ShowSettings();
             e.Handled = true;
         }
+        else if (hasCmd && e.Key == Key.G)
+        {
+            ShowPasswordGenerator(canPaste: true);
+            e.Handled = true;
+        }
         else if (hasCmd && e.Key == Key.P)
         {
             TogglePinSelected();
@@ -678,6 +723,7 @@ public partial class MainWindow : Window
     public void ShutdownCleanup()
     {
         _cleanupTimer.Stop();
+        _secretWipeTimer?.Stop();
         WipeExpiredSecretFromPasteboard(force: true);
         _shutdownCts.Cancel();
         try { _ocrQueue.Wait(TimeSpan.FromSeconds(2)); } catch { }

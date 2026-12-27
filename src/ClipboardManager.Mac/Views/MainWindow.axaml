@@ -18,7 +18,7 @@
         <Grid RowDefinitions="Auto,*,Auto">
             <!-- Search bar -->
             <Border Grid.Row="0" BorderBrush="{DynamicResource SystemBaseLowColor}" BorderThickness="0,0,0,1" Padding="14,10">
-                <Grid ColumnDefinitions="Auto,*,Auto">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto">
                     <TextBlock Grid.Column="0" Text="&#x26B2;" VerticalAlignment="Center" Margin="0,0,10,0" Opacity="0.5" FontSize="14"/>
                     <TextBox x:Name="SearchBox" Grid.Column="1"
                              Watermark="Search clipboard history, snippets, or type:code …"
@@ -26,7 +26,10 @@
                              Background="Transparent"
                              FontSize="15"
                              VerticalAlignment="Center"/>
-                    <TextBlock x:Name="ItemCountText" Grid.Column="2" Text="0 items" VerticalAlignment="Center" FontSize="12" Opacity="0.5"/>
+                    <TextBlock x:Name="ItemCountText" Grid.Column="2" Text="0 items" VerticalAlignment="Center" FontSize="12" Opacity="0.5" Margin="0,0,10,0"/>
+                    <Button x:Name="PasswordGenButton" Grid.Column="3" Content="🔑" Padding="8,4"
+                            Background="Transparent" BorderThickness="0"
+                            VerticalAlignment="Center" ToolTip.Tip="Password generator (⌘G)"/>
                 </Grid>
             </Border>
 
@@ -83,6 +86,7 @@
                         <TextBlock Text="⌘K Transforms" FontSize="11" Opacity="0.7"/>
                         <TextBlock Text="⌘S Stack" FontSize="11" Opacity="0.7"/>
                         <TextBlock Text="⌘P Pin" FontSize="11" Opacity="0.7"/>
+                        <TextBlock Text="⌘G Password" FontSize="11" Opacity="0.7"/>
                         <TextBlock Text="⎋ Close" FontSize="11" Opacity="0.7"/>
                     </StackPanel>
                     <TextBlock Grid.Column="1" Text="Advanced Clipboard Manager" FontSize="11" Opacity="0.4"/>

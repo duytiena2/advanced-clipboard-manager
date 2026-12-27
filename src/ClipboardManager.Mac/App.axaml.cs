@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using ClipboardManager.Core.Services;
 using ClipboardManager.Mac.Platform;
 using ClipboardManager.Mac.Views;
 
@@ -48,6 +49,9 @@ public partial class App : Application
 
             var openItem = new NativeMenuItem("Quick Paste");
             openItem.Click += (_, _) => _mainWindow.ToggleWindow();
+
+            var passGenItem = new NativeMenuItem(LocalizationService.Get("Tray_PasswordGenerator"));
+            passGenItem.Click += (_, _) => _mainWindow.ShowPasswordGenerator(canPaste: false);
 
             var stackItem = new NativeMenuItem("Paste Stack: (Inactive)");
             stackItem.IsVisible = false;
@@ -111,6 +115,7 @@ public partial class App : Application
             quitItem.Click += (_, _) => desktop.Shutdown();
 
             menu.Items.Add(openItem);
+            menu.Items.Add(passGenItem);
             menu.Items.Add(stackItem);
             menu.Items.Add(startupItem);
             menu.Items.Add(new NativeMenuItemSeparator());

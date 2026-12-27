@@ -289,6 +289,7 @@ public partial class QuickPasteWindow : Window
             };
         }
         if (HelpButton is not null) HelpButton.Click += (_, _) => ShowKeyHelp();
+        if (PasswordGenButton is not null) PasswordGenButton.Click += (_, _) => OpenPasswordGenerator();
         // Filter bar chips (All, Code, Images, Pinned, Snippets)
         if (ChipAll is not null) ChipAll.Click += (_, _) => SetOrToggleCategoryFilter(null, null);
         if (ChipCode is not null) ChipCode.Click += (_, _) => SetOrToggleCategoryFilter("type", "code");
@@ -374,6 +375,8 @@ public partial class QuickPasteWindow : Window
         KeepOpenButton.ToolTip = LocalizationService.Get("QuickPaste_PinTooltip");
         SettingsButton.ToolTip = LocalizationService.Get("QuickPaste_SettingsTooltip");
         if (HelpButton is not null) HelpButton.ToolTip = LocalizationService.Get("QuickPaste_HelpTooltip");
+        if (PasswordGenButton is not null) PasswordGenButton.ToolTip = LocalizationService.Get("QuickPaste_PasswordGenTooltip");
+        if (HelpPassGenText is not null) HelpPassGenText.Text = LocalizationService.Get("PassGen_ShortcutHelp");
         if (StopPasteStackButton is not null) StopPasteStackButton.Content = LocalizationService.Get("QuickPaste_StopStack");
 
         UpdateOnboardingBanner();
@@ -1531,6 +1534,10 @@ public partial class QuickPasteWindow : Window
                 OpenSettings();
                 e.Handled = true;
                 break;
+            case Key.G when mods == ModifierKeys.Control:
+                OpenPasswordGenerator();
+                e.Handled = true;
+                break;
             case Key.M when mods == ModifierKeys.Control:
                 ToggleWidgetMode();
                 e.Handled = true;
@@ -1667,7 +1674,12 @@ public partial class QuickPasteWindow : Window
             _writer.Write(payload);
             if (payload.IsSensitive && !string.IsNullOrEmpty(payload.Text))
             {
-                SensitivePasted?.Invoke(_svc.HashText(payload.Text), vm.Item.ExpiresAt);
+                var expiry = vm.Item.ExpiresAt;
+                if (expiry is null && vm.Item.Kind == ContentKind.Snippet && _svc.Settings.PasswordGenerator.AutoClearSeconds > 0)
+                {
+                    expiry = DateTimeOffset.UtcNow.AddSeconds(_svc.Settings.PasswordGenerator.AutoClearSeconds);
+                }
+                SensitivePasted?.Invoke(_svc.HashText(payload.Text), expiry);
             }
             _svc.MarkUsed(vm.Item);
             return true;
@@ -1990,10 +2002,20 @@ public partial class QuickPasteWindow : Window
     /// <summary>Raised by Ctrl+, or Settings button to open Settings window.</summary>
     public event Action? OpenSettingsRequested;
 
+    /// <summary>Raised by Ctrl+G or Password button to open Password Generator window. Argument indicates whether a paste target is available.</summary>
+    public event Action<bool>? OpenPasswordGeneratorRequested;
+
     private void OpenSettings()
     {
         if (!KeepOpen) HidePalette();
         OpenSettingsRequested?.Invoke();
+    }
+
+    private void OpenPasswordGenerator()
+    {
+        bool canPaste = _paste.HasTarget;
+        if (!KeepOpen) HidePalette();
+        OpenPasswordGeneratorRequested?.Invoke(canPaste);
     }
 
     private void ToggleTransparency()
@@ -2040,6 +2062,7 @@ public partial class QuickPasteWindow : Window
     /// <summary>Snippet variables: {clipboard} is non-sensitive text on the Windows clipboard (never opted-out or secret).</summary>
     private TemplateContext SnippetContext() => new()
     {
+        PasswordOptions = _svc.Settings.PasswordGenerator,
         Clipboard = () =>
         {
             try

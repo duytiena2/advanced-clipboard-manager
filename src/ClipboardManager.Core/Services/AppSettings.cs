@@ -47,6 +47,9 @@ public sealed class AppSettings
     /// <summary>Recent searches displayed in the search drop-down (max 10, newest first).</summary>
     public List<string> RecentSearches { get; set; } = new();
 
+    /// <summary>Last-used configuration for the Password Generator.</summary>
+    public PasswordGeneratorOptions PasswordGenerator { get; set; } = new();
+
     public void AddRecentSearch(string query)
     {
         if (string.IsNullOrWhiteSpace(query)) return;
@@ -110,6 +113,7 @@ public sealed class AppSettings
                 {
                     // Fill retention keys added in newer versions.
                     foreach (var kv in DefaultRetention()) s.RetentionMinutes.TryAdd(kv.Key, kv.Value);
+                    s.PasswordGenerator = (s.PasswordGenerator ?? new PasswordGeneratorOptions()).Normalized();
                     return s;
                 }
             }

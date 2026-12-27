@@ -434,7 +434,7 @@
                         </Button.Template>
                     </Button>
 
-                    <Button x:Name="HelpButton" DockPanel.Dock="Right" Width="28" Height="28" Margin="3,0,6,0"
+                    <Button x:Name="HelpButton" DockPanel.Dock="Right" Width="28" Height="28" Margin="3,0,0,0"
                             Focusable="False" Cursor="Hand" ToolTip="Shortcuts (F1)"
                             AutomationProperties.Name="Show keyboard shortcuts">
                         <Button.Template>
@@ -447,6 +447,25 @@
                                     <Trigger Property="IsMouseOver" Value="True">
                                         <Setter TargetName="Bd" Property="Background" Value="#10000000" />
                                         <Setter TargetName="HelpGlyph" Property="Foreground" Value="#15171C" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+
+                    <Button x:Name="PasswordGenButton" DockPanel.Dock="Right" Width="28" Height="28" Margin="6,0,0,0"
+                            Focusable="False" Cursor="Hand" ToolTip="Password generator (Ctrl+G)"
+                            AutomationProperties.Name="Open password generator">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="Bd" Background="Transparent" CornerRadius="6">
+                                    <TextBlock x:Name="PassGenGlyph" Text="&#xE8D7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12.5"
+                                               Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Bd" Property="Background" Value="#10000000" />
+                                        <Setter TargetName="PassGenGlyph" Property="Foreground" Value="{StaticResource Accent}" />
                                     </Trigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
@@ -1604,6 +1623,16 @@
                                                 <Border Style="{StaticResource ModalKeycap}"><TextBlock Text="T" Style="{StaticResource ModalKeycapText}" /></Border>
                                             </StackPanel>
                                             <TextBlock Text="Toggle frosted glass transparency" FontSize="12.5" Foreground="#1E293B" VerticalAlignment="Center" />
+                                        </DockPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource ShortcutRow}">
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Border Style="{StaticResource ModalKeycap}"><TextBlock Text="Ctrl" Style="{StaticResource ModalKeycapText}" /></Border>
+                                                <TextBlock Style="{StaticResource KeycapPlus}" />
+                                                <Border Style="{StaticResource ModalKeycap}"><TextBlock Text="G" Style="{StaticResource ModalKeycapText}" /></Border>
+                                            </StackPanel>
+                                            <TextBlock x:Name="HelpPassGenText" Text="Generate strong password" FontSize="12.5" Foreground="#1E293B" VerticalAlignment="Center" />
                                         </DockPanel>
                                     </Border>
                                     <Border Style="{StaticResource ShortcutRow}">
